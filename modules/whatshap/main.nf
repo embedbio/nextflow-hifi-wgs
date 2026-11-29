@@ -1,32 +1,42 @@
+nextflow.enable.types = true
+
 process whatshap_trio_phase {
-    tag { "${family_id}" }
-    publishDir { "${params.deepvariant_output_dir}/DV_trio/${family_id}" }, mode: 'copy', overwrite: true
+    tag "${family_id}"
+    publishDir path: { "${params.deepvariant_output_dir}/DV_trio/${family_id}" }, mode: 'copy', overwrite: true
     container "indapa/whatshap-tabix"
 
     input:
     // 1. Reference Files
-    path reference
-    path reference_index
-    
-    // 2. The JOINED input (VCF + BAMs together)
-    // Structure: [family_id, vcf, vcf_tbi, child_id, child_bam...]
-    tuple val(family_id), path(vcf), path(vcf_tbi), \
-          val(child_id), path(child_bam), path(child_bai), \
-          val(p1_id),    path(p1_bam),    path(p1_bai), \
-          val(p2_id),    path(p2_bam),    path(p2_bai)
+    reference: Path
+    reference_index: Path
+
+    // 2. The joint-called VCF together with the trio BAMs
+    record(
+        family_id: String,
+        vcf: Path, vcf_tbi: Path,
+        child_id: String, child_bam: Path, child_bai: Path,
+        p1_id: String,    p1_bam: Path,    p1_bai: Path,
+        p2_id: String,    p2_bam: Path,    p2_bai: Path
+    )
 
     output:
-    tuple val(family_id), path("${family_id}.trio_phased.vcf.gz"), emit: phased_vcf
-    path "${child_id}.haplotagged.bam", emit: haplotagged_bam
-    path "${family_id}.ped", emit: ped_file
-    path "${family_id}.blocks.tsv", emit: block_stats 
-    path "${family_id}.gtf", emit: block_gtf  
-    tuple val("${task.process}"), val('whatshap'), eval('whatshap --version 2>&1 | grep -oE "[0-9]+[.][0-9]+([.][0-9]+)?" | head -1'), topic: versions
+    record(
+        family_id: family_id,
+        child_id: child_id,
+        phased_vcf: file("${family_id}.trio_phased.vcf.gz"),
+        haplotagged_bam: file("${child_id}.haplotagged.bam"),
+        ped_file: file("${family_id}.ped"),
+        block_stats: file("${family_id}.blocks.tsv"),
+        block_gtf: file("${family_id}.gtf")
+    )
+
+    topic:
+    tuple(task.process, 'whatshap', eval('whatshap --version 2>&1 | grep -oE "[0-9]+[.][0-9]+([.][0-9]+)?" | head -1')) >> 'versions'
 
     script:
     """
     # 1. Create PED file
-    
+
     echo "${family_id} ${child_id} ${p1_id} ${p2_id} 0 0" >> ${family_id}.ped
 
     # 2. Run Whatshap Phase
@@ -42,9 +52,9 @@ process whatshap_trio_phase {
     whatshap stats \
         --block-list=${family_id}.blocks.tsv \
         ${family_id}.trio_phased.vcf.gz
-    
 
-    # GTF 
+
+    # GTF
     whatshap stats --gtf=${family_id}.gtf ${family_id}.trio_phased.vcf.gz
 
     #haplotag
@@ -69,18 +79,29 @@ process WHATSHAP_PHASE_CHROM {
     tag "${family_id}:${chrom}"
     label 'process_medium'
     container "community.wave.seqera.io/library/bcftools_whatshap:16f1800bbb322710"
-    
+
     input:
-    tuple val(family_id), val(chrom), path(vcf), path(vcf_tbi), \
-          val(child_id), path(child_bam), path(child_bai), \
-          val(p1_id),    path(p1_bam),    path(p1_bai), \
-          val(p2_id),    path(p2_bam),    path(p2_bai)
-    path reference
-    path reference_index
+    record(
+        family_id: String,
+        chrom: String,
+        vcf: Path, vcf_tbi: Path,
+        child_id: String, child_bam: Path, child_bai: Path,
+        p1_id: String,    p1_bam: Path,    p1_bai: Path,
+        p2_id: String,    p2_bam: Path,    p2_bai: Path
+    )
+    reference: Path
+    reference_index: Path
 
     output:
-    tuple val(family_id), path("${family_id}.${chrom}.phased.vcf.gz"), path("${family_id}.${chrom}.phased.vcf.gz.tbi"), emit: phased_vcf
-    tuple val("${task.process}"), val('whatshap'), eval('whatshap --version 2>&1 | grep -oE "[0-9]+[.][0-9]+([.][0-9]+)?" | head -1'), topic: versions
+    record(
+        family_id: family_id,
+        chrom: chrom,
+        phased_vcf: file("${family_id}.${chrom}.phased.vcf.gz"),
+        phased_vcf_tbi: file("${family_id}.${chrom}.phased.vcf.gz.tbi")
+    )
+
+    topic:
+    tuple(task.process, 'whatshap', eval('whatshap --version 2>&1 | grep -oE "[0-9]+[.][0-9]+([.][0-9]+)?" | head -1')) >> 'versions'
 
     script:
     """
@@ -94,32 +115,42 @@ process WHATSHAP_PHASE_CHROM {
         ${vcf} \
         ${child_bam} ${p1_bam} ${p2_bam}
     tabix -p vcf ${family_id}.${chrom}.phased.tmp.vcf.gz
-    
+
     # keep only this chromosome's (now phased) records
     bcftools view -r ${chrom} -Oz -o ${family_id}.${chrom}.phased.vcf.gz ${family_id}.${chrom}.phased.tmp.vcf.gz
     tabix -p vcf ${family_id}.${chrom}.phased.vcf.gz
     """
 
-   
+
     stub:
     """
     touch ${family_id}.${chrom}.phased.vcf.gz
     touch ${family_id}.${chrom}.phased.vcf.gz.tbi
-    """ 
+    """
 }
 
 process CONCAT_PHASED_VCFS {
     tag "${family_id}"
     label 'process_low'
     container "quay.io/biocontainers/bcftools:1.17--haef29d1_0"
-    publishDir { "${params.whatshap_output_dir}/${family_id}" }, mode: 'copy', overwrite: true
+    publishDir path: { "${params.whatshap_output_dir}/${family_id}" }, mode: 'copy', overwrite: true
 
     input:
-    tuple val(family_id), path(phased_vcfs), path(phased_vcfs_tbi)
+    record(
+        family_id: String,
+        phased_vcfs: List<Path>,
+        phased_vcfs_tbi: List<Path>
+    )
 
     output:
-    tuple val(family_id), path("${family_id}.trio_phased.vcf.gz"), path("${family_id}.trio_phased.vcf.gz.tbi"), emit: merged_vcf
-    tuple val("${task.process}"), val('bcftools'), eval('bcftools --version 2>&1 | grep -oE "[0-9]+[.][0-9]+([.][0-9]+)?" | head -1'), topic: versions
+    record(
+        family_id: family_id,
+        phased_vcf: file("${family_id}.trio_phased.vcf.gz"),
+        phased_vcf_tbi: file("${family_id}.trio_phased.vcf.gz.tbi")
+    )
+
+    topic:
+    tuple(task.process, 'bcftools', eval('bcftools --version 2>&1 | grep -oE "[0-9]+[.][0-9]+([.][0-9]+)?" | head -1')) >> 'versions'
 
     script:
     """
@@ -136,19 +167,27 @@ process CONCAT_PHASED_VCFS {
 }
 
 process SPLIT_TRIO_VCF_BY_SAMPLE {
-    tag { "${family_id}" }
+    tag "${family_id}"
     label 'process_low'
     container "quay.io/biocontainers/bcftools:1.17--haef29d1_0"
 
     input:
-    tuple val(family_id), path(vcf), path(vcf_tbi), \
-          val(child_id), val(p1_id), val(p2_id)
+    record(
+        family_id: String,
+        vcf: Path, vcf_tbi: Path,
+        child_id: String, p1_id: String, p2_id: String
+    )
 
     output:
-    tuple val(child_id), path("${child_id}.vcf.gz"), emit: child_vcf
-    tuple val(p1_id),    path("${p1_id}.vcf.gz"),    emit: p1_vcf
-    tuple val(p2_id),    path("${p2_id}.vcf.gz"),    emit: p2_vcf
-    tuple val("${task.process}"), val('bcftools'), eval('bcftools --version 2>&1 | grep -oE "[0-9]+[.][0-9]+([.][0-9]+)?" | head -1'), topic: versions
+    record(
+        family_id: family_id,
+        child_id: child_id, child_vcf: file("${child_id}.vcf.gz"),
+        p1_id: p1_id,       p1_vcf: file("${p1_id}.vcf.gz"),
+        p2_id: p2_id,       p2_vcf: file("${p2_id}.vcf.gz")
+    )
+
+    topic:
+    tuple(task.process, 'bcftools', eval('bcftools --version 2>&1 | grep -oE "[0-9]+[.][0-9]+([.][0-9]+)?" | head -1')) >> 'versions'
 
     script:
     """
@@ -165,27 +204,34 @@ process SPLIT_TRIO_VCF_BY_SAMPLE {
     """
 }
 
-// modules/local/whatshap_stats_haplotag/main.nf
 process WHATSHAP_STATS_HAPLOTAG {
     tag "${family_id}"
     label 'process_medium'
-    publishDir { "${params.whatshap_output_dir}/${family_id}" }, mode: 'copy', overwrite: true
+    publishDir path: { "${params.whatshap_output_dir}/${family_id}" }, mode: 'copy', overwrite: true
     container "indapa/whatshap-tabix"
 
     input:
-    tuple val(family_id), path(vcf), path(vcf_tbi), \
-          val(child_id), path(child_bam), path(child_bai), \
-          val(p1_id), val(p2_id)
-    path reference
-    path reference_index
+    record(
+        family_id: String,
+        vcf: Path, vcf_tbi: Path,
+        child_id: String, child_bam: Path, child_bai: Path,
+        p1_id: String, p2_id: String
+    )
+    reference: Path
+    reference_index: Path
 
     output:
-   
-    path "${child_id}.haplotagged.bam", emit: haplotagged_bam
-    path "${family_id}.ped", emit: ped_file
-    path "${family_id}.blocks.tsv", emit: block_stats
-    path "${family_id}.gtf", emit: block_gtf
-    tuple val("${task.process}"), val('whatshap'), eval('whatshap --version 2>&1 | grep -oE "[0-9]+[.][0-9]+([.][0-9]+)?" | head -1'), topic: versions
+    record(
+        family_id: family_id,
+        child_id: child_id,
+        haplotagged_bam: file("${child_id}.haplotagged.bam"),
+        ped_file: file("${family_id}.ped"),
+        block_stats: file("${family_id}.blocks.tsv"),
+        block_gtf: file("${family_id}.gtf")
+    )
+
+    topic:
+    tuple(task.process, 'whatshap', eval('whatshap --version 2>&1 | grep -oE "[0-9]+[.][0-9]+([.][0-9]+)?" | head -1')) >> 'versions'
 
     script:
     """

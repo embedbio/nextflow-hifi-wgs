@@ -2,8 +2,8 @@
 # downloaded by following "Running Locally" in README.md. Edit the two
 # directories and the machine limits, then:
 #
-#   nextflow run main.nf -profile local,docker    -params-file local_params.yaml -entry ...
-#   nextflow run main.nf -profile local,apptainer -params-file local_params.yaml -entry ...
+#   nextflow run main.nf -profile local,docker    -params-file local_params.yaml --entry ...
+#   nextflow run main.nf -profile local,apptainer -params-file local_params.yaml --entry ...
 #
 # YAML has no variables, so the resources directory is repeated below --
 # replace every /data/hifi-wgs-resources with your $RES directory.
@@ -16,7 +16,8 @@ max_cpus: 32
 max_memory: 128.GB
 
 # Reference: FASTA from the Zenodo bundle (reference_index defaults to "<reference>.fai").
-# The .mmi is built locally with pbmm2 index; only WGS_SINGLETON / WGS_TRIO need it.
+# The .mmi is built locally with pbmm2 index; only WGS_TRIO uses it, but every file
+# param is checked at launch, so point it at an existing file (e.g. the FASTA) if you skip it.
 reference: /data/hifi-wgs-resources/hifi-wdl-resources-v2.0.0/GRCh38/human_GRCh38_no_alt_analysis_set.fasta
 mmi:       /data/hifi-wgs-resources/reference/human_GRCh38_no_alt_analysis_set.mmi
 

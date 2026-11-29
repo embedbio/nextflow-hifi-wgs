@@ -1,34 +1,42 @@
+nextflow.enable.types = true
 
 process slice_trio_bams_by_interval {
-    tag { "${family_id} - ${interval_bed.baseName}" }
-   
+    tag "${family_id} - ${interval_bed.baseName}"
+
     container 'community.wave.seqera.io/library/samtools:1.21--0d76da7c3cf7751c'
-    
-    
 
     input:
-    tuple val(family_id), val(c_id), path(c_bam), path(c_bai), \
-          val(p1_id), path(p1_bam), path(p1_bai), \
-          val(p2_id), path(p2_bam), path(p2_bai), path(interval_bed)
+    record(
+        family_id: String,
+        child_id: String, child_bam: Path, child_bai: Path,
+        p1_id: String,    p1_bam: Path,    p1_bai: Path,
+        p2_id: String,    p2_bam: Path,    p2_bai: Path,
+        interval_bed: Path
+    )
 
     output:
-    tuple val(family_id), val(c_id), path("${interval_bed.baseName}.child.bam"), path("${interval_bed.baseName}.child.bam.bai"), \
-          val(p1_id), path("${interval_bed.baseName}.p1.bam"), path("${interval_bed.baseName}.p1.bam.bai"), \
-          val(p2_id), path("${interval_bed.baseName}.p2.bam"), path("${interval_bed.baseName}.p2.bam.bai"), \
-          path(interval_bed), emit: sliced_trio_package
-    tuple val("${task.process}"), val('samtools'), eval('samtools --version 2>&1 | grep -oE "[0-9]+[.][0-9]+([.][0-9]+)?" | head -1'), topic: versions
+    record(
+        family_id: family_id,
+        child_id: child_id, child_bam: file("${interval_bed.baseName}.child.bam"), child_bai: file("${interval_bed.baseName}.child.bam.bai"),
+        p1_id: p1_id,       p1_bam: file("${interval_bed.baseName}.p1.bam"),       p1_bai: file("${interval_bed.baseName}.p1.bam.bai"),
+        p2_id: p2_id,       p2_bam: file("${interval_bed.baseName}.p2.bam"),       p2_bai: file("${interval_bed.baseName}.p2.bam.bai"),
+        interval_bed: interval_bed
+    )
+
+    topic:
+    tuple(task.process, 'samtools', eval('samtools --version 2>&1 | grep -oE "[0-9]+[.][0-9]+([.][0-9]+)?" | head -1')) >> 'versions'
 
     script:
     """
     # generation of regional mini-BAMs
-    samtools view -@ ${task.cpus} -b -M -L ${interval_bed} ${c_bam} > ${interval_bed.baseName}.child.bam 
-    samtools view -@ ${task.cpus} -b -M -L ${interval_bed} ${p1_bam} > ${interval_bed.baseName}.p1.bam 
-    samtools view -@ ${task.cpus} -b -M -L ${interval_bed} ${p2_bam} > ${interval_bed.baseName}.p2.bam 
-    
+    samtools view -@ ${task.cpus} -b -M -L ${interval_bed} ${child_bam} > ${interval_bed.baseName}.child.bam
+    samtools view -@ ${task.cpus} -b -M -L ${interval_bed} ${p1_bam} > ${interval_bed.baseName}.p1.bam
+    samtools view -@ ${task.cpus} -b -M -L ${interval_bed} ${p2_bam} > ${interval_bed.baseName}.p2.bam
 
-    samtools index ${interval_bed.baseName}.child.bam 
-    samtools index ${interval_bed.baseName}.p1.bam 
-    samtools index ${interval_bed.baseName}.p2.bam 
+
+    samtools index ${interval_bed.baseName}.child.bam
+    samtools index ${interval_bed.baseName}.p1.bam
+    samtools index ${interval_bed.baseName}.p2.bam
     """
 
     stub:
@@ -43,22 +51,30 @@ process slice_trio_bams_by_interval {
 }
 
 process slice_singleton_bam_by_interval {
-    tag { "${sample_id} - ${interval_bed.baseName}" }
+    tag "${sample_id} - ${interval_bed.baseName}"
     container 'community.wave.seqera.io/library/samtools:1.21--0d76da7c3cf7751c'
 
     cpus 4
-    memory '8 GB'
+    memory 8.GB
 
     input:
-    tuple val(sample_id), path(bam), path(bai), path(interval_bed)
+    record(
+        sample_id: String,
+        bam: Path,
+        bai: Path,
+        interval_bed: Path
+    )
 
     output:
-    tuple val(sample_id), \
-          path("${sample_id}.${interval_bed.baseName}.bam"), \
-          path("${sample_id}.${interval_bed.baseName}.bam.bai"), \
-          path(interval_bed), \
-          emit: sliced_singleton_package
-    tuple val("${task.process}"), val('samtools'), eval('samtools --version 2>&1 | grep -oE "[0-9]+[.][0-9]+([.][0-9]+)?" | head -1'), topic: versions
+    record(
+        sample_id: sample_id,
+        bam: file("${sample_id}.${interval_bed.baseName}.bam"),
+        bai: file("${sample_id}.${interval_bed.baseName}.bam.bai"),
+        interval_bed: interval_bed
+    )
+
+    topic:
+    tuple(task.process, 'samtools', eval('samtools --version 2>&1 | grep -oE "[0-9]+[.][0-9]+([.][0-9]+)?" | head -1')) >> 'versions'
 
     script:
     """
@@ -80,19 +96,29 @@ process slice_singleton_bam_by_interval {
 process downsample {
 
     cpus 4
-    memory '4 GB'
+    memory 4.GB
 
-    tag { "${sample_id}" }
+    tag "${sample_id}"
 
-    publishDir { "${params.downsample_output_dir}/${sample_id}" }, mode: 'copy', overwrite: true
+    publishDir path: { "${params.downsample_output_dir}/${sample_id}" }, mode: 'copy', overwrite: true
     container 'community.wave.seqera.io/library/samtools:1.21--0d76da7c3cf7751c'
 
     input:
-    tuple val(sample_id), val(coverage), val(frac), path(bam)
+    record(
+        sample_id: String,
+        coverage: String,
+        frac: String,
+        bam: Path
+    )
 
     output:
-    tuple val(sample_id), path("${sample_id}.${coverage}x.bam"), emit: downsampled_bam
-    tuple val("${task.process}"), val('samtools'), eval('samtools --version 2>&1 | grep -oE "[0-9]+[.][0-9]+([.][0-9]+)?" | head -1'), topic: versions
+    record(
+        sample_id: sample_id,
+        downsampled_bam: file("${sample_id}.${coverage}x.bam")
+    )
+
+    topic:
+    tuple(task.process, 'samtools', eval('samtools --version 2>&1 | grep -oE "[0-9]+[.][0-9]+([.][0-9]+)?" | head -1')) >> 'versions'
 
     script:
     """
@@ -110,22 +136,30 @@ process downsample {
 process bam_stats {
 
     /* generate stats for the bam file */
-  
+
     cpus 2
-    memory '2 GB'
+    memory 2.GB
 
-    tag { "${sample_id}" }
+    tag "${sample_id}"
 
-    publishDir { "${params.bam_stats_output_dir}/${sample_id}" }, mode: 'copy', overwrite: true
+    publishDir path: { "${params.bam_stats_output_dir}/${sample_id}" }, mode: 'copy', overwrite: true
 
     container 'community.wave.seqera.io/library/samtools:1.21--0d76da7c3cf7751c'
 
     input:
-    tuple val(sample_id), path(bam)
+    record(
+        sample_id: String,
+        bam: Path
+    )
 
     output:
-    tuple val(sample_id), path("${bam}.stats"), emit: stats
-    tuple val("${task.process}"), val('samtools'), eval('samtools --version 2>&1 | grep -oE "[0-9]+[.][0-9]+([.][0-9]+)?" | head -1'), topic: versions
+    record(
+        sample_id: sample_id,
+        stats: file("${bam.name}.stats")
+    )
+
+    topic:
+    tuple(task.process, 'samtools', eval('samtools --version 2>&1 | grep -oE "[0-9]+[.][0-9]+([.][0-9]+)?" | head -1')) >> 'versions'
 
     script:
     """
@@ -144,16 +178,25 @@ process bam_stats {
 
 
 
-process samtools_index{
-    tag { "${sample_id}" }
+process samtools_index {
+    tag "${sample_id}"
     container "quay.io/biocontainers/samtools:1.19.2--h50ea8bc_0" // or any container with samtools
 
     input:
-    tuple val(sample_id), path(bam)
+    record(
+        sample_id: String,
+        bam: Path
+    )
 
     output:
-    tuple val(sample_id), path(bam), path("${bam}.bai"), emit: indexed_bam
-    tuple val("${task.process}"), val('samtools'), eval('samtools --version 2>&1 | grep -oE "[0-9]+[.][0-9]+([.][0-9]+)?" | head -1'), topic: versions
+    record(
+        sample_id: sample_id,
+        bam: bam,
+        bai: file("${bam.name}.bai")
+    )
+
+    topic:
+    tuple(task.process, 'samtools', eval('samtools --version 2>&1 | grep -oE "[0-9]+[.][0-9]+([.][0-9]+)?" | head -1')) >> 'versions'
 
     script:
     """
@@ -162,6 +205,6 @@ process samtools_index{
 
     stub:
     """
-    touch ${bam}.bai    
+    touch ${bam}.bai
     """
 }

@@ -1,18 +1,30 @@
+nextflow.enable.types = true
+
 process mosdepth_run {
 
-    tag { "${sample_id}" }
-    publishDir { "${params.mosdepth_output_dir}/${sample_id}" }, mode: 'copy', overwrite: true
+    tag "${sample_id}"
+    publishDir path: { "${params.mosdepth_output_dir}/${sample_id}" }, mode: 'copy', overwrite: true
     container "community.wave.seqera.io/library/mosdepth:0.3.10--259732f342cfce27"
 
     input:
-    tuple val(sample_id), path(bam), path(bai)
+    record(
+        sample_id: String,
+        bam: Path,
+        bai: Path
+    )
 
     output:
-    tuple val(sample_id), path("${sample_id}.mosdepth.global.dist.txt"), emit: global_dist
-    tuple val(sample_id), path("${sample_id}.mosdepth.summary.txt"), emit: summary
-    tuple val(sample_id), path("${sample_id}.mosdepth.region.dist.txt"), emit: region_dist
-    tuple val(sample_id), path("${sample_id}.regions.bed.gz"), path("${sample_id}.regions.bed.gz.csi"), emit: bed
-    tuple val("${task.process}"), val('mosdepth'), eval('mosdepth --version 2>&1 | grep -oE "[0-9]+[.][0-9]+([.][0-9]+)?" | head -1'), topic: versions
+    record(
+        sample_id: sample_id,
+        global_dist: file("${sample_id}.mosdepth.global.dist.txt"),
+        summary: file("${sample_id}.mosdepth.summary.txt"),
+        region_dist: file("${sample_id}.mosdepth.region.dist.txt"),
+        regions_bed: file("${sample_id}.regions.bed.gz"),
+        regions_bed_csi: file("${sample_id}.regions.bed.gz.csi")
+    )
+
+    topic:
+    tuple(task.process, 'mosdepth', eval('mosdepth --version 2>&1 | grep -oE "[0-9]+[.][0-9]+([.][0-9]+)?" | head -1')) >> 'versions'
 
     script:
     def args = task.cpus > 1 ? "--threads ${task.cpus - 1}" : ""
@@ -41,21 +53,27 @@ process mosdepth_run {
 }
 
 process plot_dist_coverage {
-    tag { "${sample_id}" }
+    tag "${sample_id}"
     container "indapa/mosdepth-sex:latest"
-    publishDir { "${params.mosdepth_output_dir}/${sample_id}" }, mode: 'copy', overwrite: true
+    publishDir path: { "${params.mosdepth_output_dir}/${sample_id}" }, mode: 'copy', overwrite: true
 
     input:
-    tuple val(sample_id), path(global_summary)
+    record(
+        sample_id: String,
+        global_dist: Path
+    )
 
     output:
-    tuple val(sample_id), path("${sample_id}.dist.html"), emit: plot
-    
+    record(
+        sample_id: sample_id,
+        dist_plot: file("${sample_id}.dist.html")
+    )
+
 
     script:
     """
-    python3 /opt/bin/plot-dist.py -o ${sample_id}.dist.html  ${global_summary}
-    """ 
+    python3 /opt/bin/plot-dist.py -o ${sample_id}.dist.html  ${global_dist}
+    """
 
     stub:
     """
@@ -66,16 +84,22 @@ process plot_dist_coverage {
 
 
 process infer_sex {
-    tag { "${sample_id}" }
+    tag "${sample_id}"
     container "indapa/mosdepth-sex:latest"
-    publishDir { "${params.mosdepth_output_dir}/${sample_id}" }, mode: 'copy', overwrite: true
+    publishDir path: { "${params.mosdepth_output_dir}/${sample_id}" }, mode: 'copy', overwrite: true
 
     input:
-    tuple val(sample_id), path(summary)
+    record(
+        sample_id: String,
+        summary: Path
+    )
 
     output:
-    tuple val(sample_id), path("${sample_id}_inferred_sex.csv"), emit: sex
-    tuple val(sample_id), path("${sample_id}_mean_depth.txt", optional: true), emit: mean
+    record(
+        sample_id: sample_id,
+        sex_csv: file("${sample_id}_inferred_sex.csv"),
+        mean_depth: file("${sample_id}_mean_depth.txt", optional: true)
+    )
 
     script:
     """

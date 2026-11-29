@@ -31,7 +31,7 @@ nextflow run main.nf --samplesheet samples.csv
 To do a stub run on the local executor without Wave or Fusion, add `-profile test -stub`. The `-stub` flag is what makes Nextflow run the `stub:` blocks; the profile only sets resources.
 
 ## Entrypoints
-Choose an entrypoint with `-entry <NAME>`. If you don't name one, the pipeline runs `WGS_SINGLETON`.
+Choose an entrypoint with `--entry <NAME>` (two dashes: Nextflow's own `-entry` option isn't supported by the strict syntax parser). If you don't name one, the pipeline runs `WGS_SINGLETON`.
 
 | Entrypoint | Input | What it runs |
 |---|---|---|
@@ -100,7 +100,9 @@ FAM1,HG002,child,/path/HG002.bam,/path/HG002.bam.bai,/path/HG002.vcf.gz,/path/HG
 ```
 
 ## Configuration
-All parameters live in [nextflow.config](nextflow.config) and you can override any of them on the command line, for example `--output_dir s3://bucket/run1`. The main groups are:
+Pipeline parameters are declared, with their types and defaults, in the `params` block of [main.nf](main.nf). [nextflow.config](nextflow.config) holds the defaults that are derived from another parameter (`reference_index` and the per-tool output directories), plus the config-only parameters. You can override any of them on the command line, for example `--output_dir s3://bucket/run1`.
+
+Nextflow checks every file and directory parameter when the run starts, and fails with `Input file ... does not exist` if one is missing or can't be read. This applies to all of them, including ones the selected entrypoint doesn't use, such as `mmi` outside `WGS_TRIO`. The main groups are:
 - **Reference:** `reference`, `reference_index`, and `mmi`, the pbmm2 index used by `WGS_TRIO`
 - **Intervals:** `intervals_dir` (DeepTrio chunk BEDs), `bed_dir` (DeepVariant chunk BEDs), `chromosomes` (chromosomes for GLnexus and WhatsHap), `glnexus_region_bed`
 - **Annotation:** `fastvep_gff`, `fastvep_sa_dir`
@@ -146,14 +148,14 @@ For a single large workstation instead of AWS Batch. No process definitions chan
    awk -v OFS='\t' '$1 ~ /^chr([1-9]|1[0-9]|2[0-2]|X|Y)$/ {print $1, 0, $2}' \
      "$GRCH38/human_GRCh38_no_alt_analysis_set.fasta.fai" > "$RES/glnexus/all_contigs.bed"
    ```
-   e. **pbmm2 index** (optional). Only the entrypoints that align unaligned BAMs (`WGS_SINGLETON`, `WGS_TRIO`) need it. It takes about 10 minutes and the output is about 5.4 GB.
+   e. **pbmm2 index** (optional). Only `WGS_TRIO` uses it (`WGS_SINGLETON` aligns against the FASTA). Because file parameters are checked at launch, `mmi` must still point to an existing file when you skip this step: for example, set it to the FASTA. It takes about 10 minutes and the output is about 5.4 GB.
    ```bash
    mkdir -p "$RES/reference"
    docker run --rm -v "$RES:$RES" quay.io/pacbio/pbmm2:1.17.0_build1 \
      pbmm2 index --preset HIFI "$GRCH38/human_GRCh38_no_alt_analysis_set.fasta" \
      "$RES/reference/human_GRCh38_no_alt_analysis_set.mmi"
    ```
-   These public files differ in three ways from the S3 defaults in [nextflow.config](nextflow.config):
+   These public files differ in three ways from the S3 defaults in [main.nf](main.nf):
    - The TRGT catalog is `adotto_repeats.updated_pathogenic_repeats` instead of `adotto_strchive_20250827`.
    - The CNV exclusion BED is HiFiCNV's `cnv.excluded_regions.common_50` instead of `annotation_and_common_cnv`.
    - The ClinVar release is the current one.
@@ -162,8 +164,8 @@ For a single large workstation instead of AWS Batch. No process definitions chan
 2. **Edit [local_params.yaml](local_params.yaml).** Replace every `/data/hifi-wgs-resources` with your `$RES` directory, choose an output directory, and set `max_cpus` / `max_memory` to match the machine.
 3. **Run** with Docker, or with Apptainer if there's no Docker daemon:
    ```bash
-   nextflow run main.nf -profile local,docker    -params-file local_params.yaml -entry WGS_TRIO_ALIGNED --trio_aligned_samplesheet trios.csv
-   nextflow run main.nf -profile local,apptainer -params-file local_params.yaml -entry WGS_TRIO_ALIGNED --trio_aligned_samplesheet trios.csv
+   nextflow run main.nf -profile local,docker    -params-file local_params.yaml --entry WGS_TRIO_ALIGNED --trio_aligned_samplesheet trios.csv
+   nextflow run main.nf -profile local,apptainer -params-file local_params.yaml --entry WGS_TRIO_ALIGNED --trio_aligned_samplesheet trios.csv
    ```
    Samplesheet paths (BAMs, VCFs) can be local paths.
 

@@ -1,3 +1,5 @@
+nextflow.enable.types = true
+
 include { sawfish_discover; sawfish_joint_call } from '../../modules/pbtools'
 
 // Runs sawfish's two-step trio/pedigree workflow (per PacBio's user guide:
@@ -10,35 +12,34 @@ include { sawfish_discover; sawfish_joint_call } from '../../modules/pbtools'
 workflow SAWFISH_TRIO {
 
     take:
-    aligned_bam_ch      // channel: tuple(sample_id, bam, bai)
-    sample_to_family_ch // channel: tuple(sample_id, family_id)
-    infer_sex_ch        // channel: output of modules/mosdepth/infer_sex, tuple(sample_id, sex_csv)
-    expected_XY_bed     // path: expected-cn BED for XY samples
-    expected_XX_bed     // path: expected-cn BED for XX samples
-    excluded_bed        // path: CNV-excluded regions BED
-    ref_file            // path(reference_fasta)
-    ref_index_file      // path(reference_fai)
+    aligned_bam_ch: Channel<SawfishSample>       // one record per trio member
+    infer_sex_ch: Channel<SawfishInferredSex>    // output of modules/mosdepth/infer_sex
+    expected_XY_bed: Path                        // expected-cn BED for XY samples
+    expected_XX_bed: Path                        // expected-cn BED for XX samples
+    excluded_bed: Path                           // CNV-excluded regions BED
+    ref_file: Path
+    ref_index_file: Path
 
     main:
     // 1. Resolve each sample's expected-cn BED from its inferred sex
-    expected_bed_ch = infer_sex_ch.map { sample_id, sex_csv ->
-        def lines = sex_csv.readLines()
-        if (lines.size() <= 1) {
-            throw new Exception("Error: Missing inferred sex information for sample ${sample_id}.")
+    expected_bed_ch = infer_sex_ch.map { s ->
+        def rows = s.sex_csv.splitCsv() as List<List<String>>  // splitCsv() is untyped
+        if (rows.size() <= 1) {
+            error("Error: Missing inferred sex information for sample ${s.sample_id}.")
         }
-        def sex = lines[1].split(',')[3].trim()
+        def sex = rows[1][3].strip()
         def expected_bed = (sex == 'FEMALE') ? expected_XX_bed :
                            (sex == 'MALE')   ? expected_XY_bed : null
         if (!expected_bed) {
-            throw new Exception("Error: Invalid sex '${sex}' inferred for sample ${sample_id}. Expected 'FEMALE' or 'MALE'.")
+            error("Error: Invalid sex '${sex}' inferred for sample ${s.sample_id}. Expected 'FEMALE' or 'MALE'.")
         }
-        tuple(sample_id, expected_bed)
+        record(sample_id: s.sample_id, expected_bed: expected_bed)
     }
 
     // 2. Per-sample discovery -- independent per sample, runs in parallel
-    sawfish_in_ch = aligned_bam_ch.join(expected_bed_ch, by: 0)
+    sawfish_in_ch = aligned_bam_ch.join(expected_bed_ch, by: 'sample_id')
 
-    sawfish_discover(
+    discover_ch = sawfish_discover(
         sawfish_in_ch,
         excluded_bed,
         ref_file,
@@ -46,15 +47,38 @@ workflow SAWFISH_TRIO {
     )
 
     // 3. Regroup each family's discover directories for joint genotyping
-    sawfish_joint_input_ch = sawfish_discover.out.discover_dir
-        .join(sample_to_family_ch, by: 0)
-        .map { _sample_id, discover_dir, family_id -> tuple(family_id, discover_dir) }
-        .groupTuple(by: 0)
+    sawfish_joint_input_ch = discover_ch
+        .join(aligned_bam_ch, by: 'sample_id')
+        .map { s -> tuple(s.family_id, s.discover_dir) }
+        .groupBy()
+        .map { family_id, dirs -> record(family_id: family_id, all_discover_dirs: dirs.toList()) }
 
     // 4. Multi-sample joint-call per family
-    sawfish_joint_call(sawfish_joint_input_ch)
+    joint_ch = sawfish_joint_call(sawfish_joint_input_ch)
 
     emit:
-    discover_dir = sawfish_discover.out.discover_dir  // tuple(sample_id, discover_dir)
-    joint_dir    = sawfish_joint_call.out.joint_dir    // tuple(family_id, joint_call_dir)
+    discover: Channel<SawfishDiscovery> = discover_ch  // one record per sample
+    joint: Channel<SawfishJointCall> = joint_ch        // one record per family
+}
+
+record SawfishSample {
+    family_id: String
+    sample_id: String
+    bam: Path
+    bai: Path
+}
+
+record SawfishInferredSex {
+    sample_id: String
+    sex_csv: Path
+}
+
+record SawfishDiscovery {
+    sample_id: String
+    discover_dir: Path
+}
+
+record SawfishJointCall {
+    family_id: String
+    joint_dir: Path
 }
