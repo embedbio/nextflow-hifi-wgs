@@ -24,7 +24,7 @@ process glnexus_trio_by_chrom {
     )
 
     topic:
-    tuple(task.process, 'glnexus', eval('glnexus_cli --help 2>&1 | grep -oE "[0-9]+[.][0-9]+([.][0-9]+)?" | head -1')) >> 'versions'
+    tuple(task.process, 'glnexus', eval('glnexus_cli --help 2>&1 | grep -oE "release v[0-9]+[.][0-9]+([.][0-9]+)?" | head -1 | sed "s/release v//"')) >> 'versions'
 
     script:
     def avail_mem = (task.memory.toGiga() * 85).intdiv(100)  // 85% of task memory, in whole GB
