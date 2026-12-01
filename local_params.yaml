@@ -2,8 +2,7 @@
 # downloaded by following "Running Locally" in README.md. Edit the two
 # directories and the machine limits, then:
 #
-#   nextflow run main.nf -profile local,docker    -params-file local_params.yaml --entry ...
-#   nextflow run main.nf -profile local,apptainer -params-file local_params.yaml --entry ...
+#   nextflow run main.nf -profile local,docker -params-file local_params.yaml --entry ...
 #
 # YAML has no variables, so the resources directory is repeated below --
 # replace every /data/hifi-wgs-resources with your $RES directory.

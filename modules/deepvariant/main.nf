@@ -580,7 +580,7 @@ process deepvariant_wgs_parabricks {
 
     container "nvcr.io/nvidia/clara/clara-parabricks:4.7.1-1"
 
-    // 2. Add GPU directives for Nextflow & Docker/Apptainer container runtime
+    // 2. Add GPU directives for Nextflow & Docker container runtime
     accelerator 1
     containerOptions '--gpus all'
 

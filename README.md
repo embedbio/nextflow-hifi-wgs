@@ -13,7 +13,7 @@
 
 ## Requirements
 - [Nextflow](https://www.nextflow.io/)
-- [Docker](https://www.docker.com/), [Apptainer](https://apptainer.org/) or [Singularity](https://sylabs.io/docs/) to run the containers
+- [Docker](https://www.docker.com/) to run the containers
 - [Seqera Platform](https://seqera.io/) is recommended. The default config turns on Wave, Fusion and the `nf-tower` plugin.
 
 ## Quick Start
@@ -109,11 +109,11 @@ Nextflow checks every file and directory parameter when the run starts, and fail
 - **SV and repeats:** `expected_XX_bed`, `expected_XY_bed`, `excluded_bed`, `trgt_repeats_bed`, `trgt_max_depth`, `trgt_min_mapq`
 - **Profiles:**
   - `test`: local executor, 1 CPU and 2 GB per task, Wave and Fusion off. Use with `-stub`.
-  - `local`: local executor, with each task capped at `--max_cpus` / `--max_memory`. Wave and Fusion off. Combine with a container profile.
-  - `docker`, `apptainer`, `singularity`: choose the container engine. Apptainer and Singularity pull the same images as Docker.
+  - `local`: local executor, with each task capped at `--max_cpus` / `--max_memory`. Wave and Fusion off. Combine with the `docker` profile.
+  - `docker`: run containers with the local Docker daemon, as your user.
 
 ## Running Locally
-For a single large workstation instead of AWS Batch. No process definitions change; you only choose a container engine with a profile.
+For a single large workstation instead of AWS Batch. No process definitions change; you only add the `local` and `docker` profiles.
 
 1. **Download the reference resources.** All of them are public. Pick a resources directory and run these steps once, from the repository root:
    ```bash
@@ -162,15 +162,13 @@ For a single large workstation instead of AWS Batch. No process definitions chan
 
    If you can read the internal S3 buckets, you can mirror the defaults with `scripts/sync_local_resources.sh "$RES"` instead. That script writes a different directory layout, so adjust the paths in `local_params.yaml` to match.
 2. **Edit [local_params.yaml](local_params.yaml).** Replace every `/data/hifi-wgs-resources` with your `$RES` directory, choose an output directory, and set `max_cpus` / `max_memory` to match the machine.
-3. **Run** with Docker, or with Apptainer if there's no Docker daemon:
+3. **Run** with Docker:
    ```bash
-   nextflow run main.nf -profile local,docker    -params-file local_params.yaml --entry WGS_TRIO_ALIGNED --trio_aligned_samplesheet trios.csv
-   nextflow run main.nf -profile local,apptainer -params-file local_params.yaml --entry WGS_TRIO_ALIGNED --trio_aligned_samplesheet trios.csv
+   nextflow run main.nf -profile local,docker -params-file local_params.yaml --entry WGS_TRIO_ALIGNED --trio_aligned_samplesheet trios.csv
    ```
    Samplesheet paths (BAMs, VCFs) can be local paths.
 
 Notes:
-- Apptainer caches the converted images in `.apptainer_cache/` (set with `--apptainer_cache`), so only the first run pulls them.
 - The GPU processes (`deeptrio_wgs_50mb_chunk`, `deepvariant_wgs_parabricks`) use Docker-only `--gpus all` and aren't called by any entrypoint.
 
 ## Outputs

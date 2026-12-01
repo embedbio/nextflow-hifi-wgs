@@ -396,14 +396,6 @@
                     "pattern": "^\\d+(\\.\\d+)?\\s*(K|M|G|T)?B$",
                     "fa_icon": "fas fa-memory",
                     "hidden": true
-                },
-                "apptainer_cache": {
-                    "type": "string",
-                    "format": "directory-path",
-                    "description": "Apptainer/Singularity image cache directory.",
-                    "default": "${projectDir}/.apptainer_cache",
-                    "fa_icon": "fas fa-folder",
-                    "hidden": true
                 }
             }
         },
