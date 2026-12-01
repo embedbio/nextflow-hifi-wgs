@@ -1,3 +1,5 @@
+nextflow.enable.types = true
+
 include { DEEPVARIANT_CHUNK; concat_full_genome_vcf_singleton; concat_chrom_chunks_vcf_singleton; deepvariant_wgs_parabricks} from '../../modules/deepvariant'
 include {slice_singleton_bam_by_interval} from '../../modules/samtools'
 
@@ -5,89 +7,108 @@ include {slice_singleton_bam_by_interval} from '../../modules/samtools'
 workflow DEEPVARIANT_SINGLETON_WGS_PARABRICKS {
 
     take:
-    ref_file       // path(reference_fasta)
-    ref_index_file // path(reference_fai)
-    aligned_bam_ch // channel: tuple(sample_id, bam, bai)
+    ref_file: Path
+    ref_index_file: Path
+    aligned_bam_ch: Channel<DeepvariantSample>
 
     main:
-    
 
-    // 3. Call variants across 50MB chunks in parallel using Parabricks DeepVariant
-    deepvariant_wgs_parabricks(
+
+    // Call variants genome-wide using Parabricks DeepVariant
+    variants_ch = deepvariant_wgs_parabricks(
         ref_file,
         ref_index_file,
         aligned_bam_ch
     )
 
     emit:
-    vcf  = deepvariant_wgs_parabricks.out.vcf   // tuple(sample_id, vcf, tbi)
-    gvcf = deepvariant_wgs_parabricks.out.gvcf  // tuple(sample_id, gvcf, gtbi)
+    variants: Channel<DeepvariantVariants> = variants_ch
 }
 
 workflow DEEPVARIANT_SINGLETON_WGS {
 
     take:
-    ref_file       // path(reference_fasta)
-    ref_index_file // path(reference_fai)
-    aligned_bam_ch // channel: tuple(sample_id, bam, bai)
-    bed_chunks_ch  // channel: path(bed) e.g., Channel.fromPath("beds/*.bed")
+    ref_file: Path
+    ref_index_file: Path
+    aligned_bam_ch: Channel<DeepvariantSample>
+    bed_chunks_ch: Channel<Path>                // e.g. channel.fromPath("beds/*.bed")
 
     main:
     // 1. Combine sample BAM with each 50MB BED chunk
     scatter_ch = aligned_bam_ch
         .combine(bed_chunks_ch)
-        .map { sample_id, bam, bai, bed ->
-            tuple(sample_id, bam, bai, bed)
-        }
+        .map { s, bed -> s + record(interval_bed: bed) }
 
     // 2. Extract 50MB regional mini-BAMs using samtools
-    slice_singleton_bam_by_interval(scatter_ch)
+    sliced_ch = slice_singleton_bam_by_interval(scatter_ch)
 
     // 3. Call variants across 50MB chunks in parallel
-    DEEPVARIANT_CHUNK(
+    chunk_calls_ch = DEEPVARIANT_CHUNK(
         ref_file,
         ref_index_file,
-        slice_singleton_bam_by_interval.out.sliced_singleton_package
+        sliced_ch
     )
 
-    // 4. Prepare VCF chunks channel: tuple([sample_id, chrom, "vcf.gz"], vcf, tbi)
-    ch_vcf_prepared = DEEPVARIANT_CHUNK.out.vcf
-        .map { sample_id, vcf, tbi ->
-            def chrom = vcf.name.split('_')[0].replaceAll("^${sample_id}\\.", "") // Extracts "chr1"
-            def meta  = [sample_id, chrom, "vcf.gz"]
-            tuple(meta, vcf, tbi)
+    // 4. Fan each chunk out into its VCF and gVCF, keyed by (sample_id, chrom, file_type),
+    //    and group the chunks of each key
+    chrom_chunks_ch = chunk_calls_ch
+        .flatMap { c ->
+            def chrom = c.interval.tokenize('_')[0]   // e.g. "chr1_0_50000000" -> "chr1"
+            [
+                tuple(record(sample_id: c.sample_id, chrom: chrom, file_type: 'vcf.gz'),   record(vcf: c.vcf,  tbi: c.vcf_tbi)),
+                tuple(record(sample_id: c.sample_id, chrom: chrom, file_type: 'g.vcf.gz'), record(vcf: c.gvcf, tbi: c.gvcf_tbi))
+            ]
         }
-        .groupTuple(by: 0)
-
-    // 5. Prepare gVCF chunks channel: tuple([sample_id, chrom, "g.vcf.gz"], gvcf, gtbi)
-    ch_gvcf_prepared = DEEPVARIANT_CHUNK.out.gvcf
-        .map { sample_id, gvcf, gtbi ->
-            def chrom = gvcf.name.split('_')[0].replaceAll("^${sample_id}\\.", "") // Extracts "chr1"
-            def meta  = [sample_id, chrom, "g.vcf.gz"]
-            tuple(meta, gvcf, gtbi)
+        .groupBy()
+        .map { key, chunks ->
+            key + record(
+                chunk_files: chunks.collect { f -> f.vcf }.toList(),
+                chunk_indices: chunks.collect { f -> f.tbi }.toList()
+            )
         }
-        .groupTuple(by: 0)
 
-    // 6. Merge 50MB chunks into single per-chromosome VCFs and gVCFs
-    ch_all_chrom_chunks = ch_vcf_prepared.mix(ch_gvcf_prepared)
-    concat_chrom_chunks_vcf_singleton(ch_all_chrom_chunks)
+    // 5. Merge 50MB chunks into single per-chromosome VCFs and gVCFs
+    chrom_merged_ch = concat_chrom_chunks_vcf_singleton(chrom_chunks_ch)
 
-    // 7. Group per-chromosome files by sample_id & file_type for genome-wide merging
-    ch_genome_inputs = concat_chrom_chunks_vcf_singleton.out.chrom_merged_file
-        .groupTuple(by: [0, 1]) // Groups by [sample_id, file_type]
-
-    // 8. Call the concatenation process on the grouped channel
-    concat_full_genome_vcf_singleton(ch_genome_inputs)
-
-    // 9. Separate output channel into VCF and gVCF branches
-    concat_full_genome_vcf_singleton.out.genome_vcf
-        .branch { _sample_id, vcf, _tbi ->
-            gvcf: vcf.name.endsWith("g.vcf.gz")
-            vcf:  !vcf.name.endsWith("g.vcf.gz")
+    // 6. Group per-chromosome files by (sample_id, file_type) for genome-wide merging
+    genome_inputs_ch = chrom_merged_ch
+        .map { r -> tuple(record(sample_id: r.sample_id, file_type: r.file_type), r) }
+        .groupBy()
+        .map { key, chroms ->
+            key + record(
+                chrom_vcfs: chroms.collect { r -> r.vcf }.toList(),
+                chrom_tbis: chroms.collect { r -> r.vcf_tbi }.toList()
+            )
         }
-        .set { genome_files }
+
+    // 7. Concatenate per-chromosome files into a genome-wide VCF and gVCF per sample
+    genome_ch = concat_full_genome_vcf_singleton(genome_inputs_ch)
+
+    // 8. Join each sample's VCF and gVCF into one record
+    variants_ch = genome_ch
+        .filter { g -> g.file_type == 'vcf.gz' }
+        .map { g -> record(sample_id: g.sample_id, vcf: g.vcf, vcf_tbi: g.vcf_tbi) }
+        .join(
+            genome_ch
+                .filter { g -> g.file_type == 'g.vcf.gz' }
+                .map { g -> record(sample_id: g.sample_id, gvcf: g.vcf, gvcf_tbi: g.vcf_tbi) },
+            by: 'sample_id'
+        )
 
     emit:
-    vcf  = genome_files.vcf   // tuple(sample_id, vcf, tbi)
-    gvcf = genome_files.gvcf  // tuple(sample_id, gvcf, gtbi)
+    variants: Channel<DeepvariantVariants> = variants_ch
+}
+
+record DeepvariantSample {
+    sample_id: String
+    bam: Path
+    bai: Path
+}
+
+record DeepvariantVariants {
+    sample_id: String
+    vcf: Path
+    vcf_tbi: Path
+    gvcf: Path
+    gvcf_tbi: Path
 }

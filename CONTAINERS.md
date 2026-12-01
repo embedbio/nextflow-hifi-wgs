@@ -1,6 +1,6 @@
 # Container Manifest
 
-These are the container images named in the `container` directives of the processes in `modules/`, mapped to the `main.nf` entrypoints that run them. `nextflow.config` doesn't override any container. Docker, Apptainer and Singularity all pull the same images.
+These are the container images named in the `container` directives of the processes in `modules/`, mapped to the `main.nf` entrypoints that run them. `nextflow.config` doesn't override any container.
 
 Entrypoint columns: **WS** = `WGS_SINGLETON`, **PA** = `POST_ALIGNMENT_ONLY`, **WT** = `WGS_TRIO`, **WTA** = `WGS_TRIO_ALIGNED`, **TFD** = `TRIO_FROM_DEEPTRIO`.
 

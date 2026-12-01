@@ -1,18 +1,30 @@
+nextflow.enable.types = true
+
 process bcftools_deepvariant_norm {
     label 'process_medium'
-    tag { "${sample_id}" }
-    publishDir { "${params.deepvariant_output_dir}/${sample_id}" }, mode: 'copy', overwrite: true
-    
+    tag "${sample_id}"
+    publishDir path: { "${params.deepvariant_output_dir}/${sample_id}" }, mode: 'copy', overwrite: true
+
     container "quay.io/biocontainers/bcftools:1.17--haef29d1_0"
-    
+
     input:
-        path ref                    // Reference genome
-        tuple val(sample_id), path(vcf), path(vcf_tbi)    // VCF from DeepVariant
+    ref: Path  // Reference genome
+    record(    // VCF from DeepVariant
+        sample_id: String,
+        vcf: Path,
+        vcf_tbi: Path
+    )
 
     output:
-        tuple val(sample_id), path("${sample_id}.deepvariant.normalized.vcf.gz"), path("${sample_id}.deepvariant.normalized.vcf.gz.tbi"), emit: vcf_tuple
-        
-        
+    record(
+        sample_id: sample_id,
+        vcf: file("${sample_id}.deepvariant.normalized.vcf.gz"),
+        vcf_tbi: file("${sample_id}.deepvariant.normalized.vcf.gz.tbi")
+    )
+
+    topic:
+    tuple(task.process, 'bcftools', eval('bcftools --version 2>&1 | grep -oE "[0-9]+[.][0-9]+([.][0-9]+)?" | head -1')) >> 'versions'
+
     script:
     """
     bcftools norm \\
@@ -21,7 +33,7 @@ process bcftools_deepvariant_norm {
         -O z \\
         -o ${sample_id}.deepvariant.normalized.vcf.gz \\
         ${vcf}
-    
+
     bcftools index -t ${sample_id}.deepvariant.normalized.vcf.gz
     """
 
@@ -35,26 +47,35 @@ process bcftools_deepvariant_norm {
 
 process deepvariant_targeted_region {
     label 'high_memory'
-    tag { "${sample_id}" }
-    publishDir { "${params.deepvariant_output_dir}/${sample_id}" }, mode: 'copy', overwrite: true
-    
+    tag "${sample_id}"
+    publishDir path: { "${params.deepvariant_output_dir}/${sample_id}" }, mode: 'copy', overwrite: true
+
     container "google/deepvariant:1.8.0"
-    
+
     input:
-        path ref            // Reference genome
-        path ref_index      // reference index
-        tuple val(sample_id), path(bam), path(bam_index)          // Input BAM file
-        val threads        // Number of shards/threads
-        val target_region_string // Target e.g. chr20:1000000-2000000
-        
-    
+    ref: Path        // Reference genome
+    ref_index: Path  // reference index
+    record(          // Input BAM file
+        sample_id: String,
+        bam: Path,
+        bai: Path
+    )
+    threads: Integer                // Number of shards/threads
+    target_region_string: String?   // Target e.g. chr20:1000000-2000000
+
+
     output:
-        tuple val(sample_id), path("${sample_id}.deepvariant.vcf.gz"), path("${sample_id}.deepvariant.vcf.gz.tbi"), emit: vcf_tuple
-        path "${sample_id}.deepvariant.vcf.gz", emit: vcf
-        path "${sample_id}.deepvariant.vcf.gz.tbi", emit: vcf_tbi
-        path "${sample_id}.deepvariant.g.vcf.gz", emit: gvcf
-        path "${sample_id}.deepvariant.g.vcf.gz.tbi", emit: gvcf_tbi
-        
+    record(
+        sample_id: sample_id,
+        vcf: file("${sample_id}.deepvariant.vcf.gz"),
+        vcf_tbi: file("${sample_id}.deepvariant.vcf.gz.tbi"),
+        gvcf: file("${sample_id}.deepvariant.g.vcf.gz"),
+        gvcf_tbi: file("${sample_id}.deepvariant.g.vcf.gz.tbi")
+    )
+
+    topic:
+    tuple(task.process, 'deepvariant', eval('/opt/deepvariant/bin/run_deepvariant --version 2>/dev/null | grep -oE "[0-9]+[.][0-9]+([.][0-9]+)?" | head -1')) >> 'versions'
+
     script:
     def regions_flag = target_region_string ? "--regions \"${target_region_string}\"" : ""
     """
@@ -66,7 +87,7 @@ process deepvariant_targeted_region {
         --output_gvcf ${sample_id}.deepvariant.g.vcf.gz \
         --num_shards ${threads} \
         ${regions_flag}
-        
+
     """
 
     stub:
@@ -80,40 +101,45 @@ process deepvariant_targeted_region {
 }
 
 process deeptrio_wgs {
-    tag { "${family_id}" }
-    publishDir { "${params.deepvariant_output_dir}/DV_trio/${family_id}" }, mode: 'copy', overwrite: true
-    
+    tag "${family_id}"
+    publishDir path: { "${params.deepvariant_output_dir}/DV_trio/${family_id}" }, mode: 'copy', overwrite: true
+
     // DeepTrio is included in the standard DeepVariant container
     container "google/deepvariant:deeptrio-1.10.0"
-    
+
     input:
-        path ref            // Reference genome
-        path ref_index      // Reference index
-        
-        // Input Tuple: Family ID + (ID, BAM, BAI) for Child, Parent1, Parent2
-        tuple val(family_id), \
-              val(child_id), path(child_bam), path(child_bai), \
-              val(p1_id),    path(p1_bam),    path(p1_bai), \
-              val(p2_id),    path(p2_bam),    path(p2_bai)
+    ref: Path        // Reference genome
+    ref_index: Path  // Reference index
 
-        
-        
+    // Family ID + (ID, BAM, BAI) for Child, Parent1, Parent2
+    record(
+        family_id: String,
+        child_id: String, child_bam: Path, child_bai: Path,
+        p1_id: String,    p1_bam: Path,    p1_bai: Path,
+        p2_id: String,    p2_bam: Path,    p2_bai: Path
+    )
+
+
+
     output:
-       
-        // Child Outputs (Start with family_id)
-        tuple val(family_id), val(child_id), path("${child_id}.vcf.gz"), path("${child_id}.vcf.gz.tbi"), emit: child_vcf
-        tuple val(family_id), val(child_id), path("${child_id}.g.vcf.gz"), path("${child_id}.g.vcf.gz.tbi"), emit: child_gvcf
-        
-        // Parent 1 Outputs (Start with family_id)
-        tuple val(family_id), val(p1_id), path("${p1_id}.vcf.gz"), path("${p1_id}.vcf.gz.tbi"), emit: p1_vcf
-        tuple val(family_id), val(p1_id), path("${p1_id}.g.vcf.gz"), path("${p1_id}.g.vcf.gz.tbi"), emit: p1_gvcf
+    record(
+        family_id: family_id,
+        child_id: child_id,
+        child_vcf: file("${child_id}.vcf.gz"),   child_vcf_tbi: file("${child_id}.vcf.gz.tbi"),
+        child_gvcf: file("${child_id}.g.vcf.gz"), child_gvcf_tbi: file("${child_id}.g.vcf.gz.tbi"),
+        p1_id: p1_id,
+        p1_vcf: file("${p1_id}.vcf.gz"),         p1_vcf_tbi: file("${p1_id}.vcf.gz.tbi"),
+        p1_gvcf: file("${p1_id}.g.vcf.gz"),       p1_gvcf_tbi: file("${p1_id}.g.vcf.gz.tbi"),
+        p2_id: p2_id,
+        p2_vcf: file("${p2_id}.vcf.gz"),         p2_vcf_tbi: file("${p2_id}.vcf.gz.tbi"),
+        p2_gvcf: file("${p2_id}.g.vcf.gz"),       p2_gvcf_tbi: file("${p2_id}.g.vcf.gz.tbi")
+    )
 
-        // Parent 2 Outputs (Start with family_id)
-        tuple val(family_id), val(p2_id), path("${p2_id}.vcf.gz"), path("${p2_id}.vcf.gz.tbi"), emit: p2_vcf
-        tuple val(family_id), val(p2_id), path("${p2_id}.g.vcf.gz"), path("${p2_id}.g.vcf.gz.tbi"), emit: p2_gvcf
+    topic:
+    tuple(task.process, 'deeptrio', eval('/opt/deepvariant/bin/deeptrio/run_deeptrio --version 2>/dev/null | grep -oE "[0-9]+[.][0-9]+([.][0-9]+)?" | head -1')) >> 'versions'
 
     script:
-    
+
     """
 
     /opt/deepvariant/bin/deeptrio/run_deeptrio \
@@ -131,8 +157,8 @@ process deeptrio_wgs {
         --output_gvcf_child ${child_id}.g.vcf.gz \
         --output_gvcf_parent1 ${p1_id}.g.vcf.gz \
         --output_gvcf_parent2 ${p2_id}.g.vcf.gz \
-        --num_shards ${task.cpus} 
-        
+        --num_shards ${task.cpus}
+
     """
 
     stub:
@@ -144,31 +170,40 @@ process deeptrio_wgs {
 }
 
 process deeptrio_wgs_by_chrom {
-    tag { "${family_id}_${interval_bed.baseName}" }
-    //publishDir { "${params.deepvariant_output_dir}/DV_trio/${family_id}/by_chrom" }, mode: 'copy', overwrite: true
+    tag "${family_id}_${interval_bed.baseName}"
+    //publishDir path: { "${params.deepvariant_output_dir}/DV_trio/${family_id}/by_chrom" }, mode: 'copy', overwrite: true
     container "google/deepvariant:deeptrio-1.10.0"
-    
+
     stageInMode 'copy' // avoid virtual file pointers with deep variant
 
     input:
-        path ref
-        path ref_index
-        tuple val(family_id), \
-              val(child_id), path(child_bam), path(child_bai), \
-              val(p1_id),    path(p1_bam),    path(p1_bai), \
-              val(p2_id),    path(p2_bam),    path(p2_bai), \
-              path (interval_bed) // Targeted region for this chromosome
+    ref: Path
+    ref_index: Path
+    record(
+        family_id: String,
+        child_id: String, child_bam: Path, child_bai: Path,
+        p1_id: String,    p1_bam: Path,    p1_bai: Path,
+        p2_id: String,    p2_bam: Path,    p2_bai: Path,
+        interval_bed: Path  // Targeted region for this chunk
+    )
 
     output:
-        
-        tuple val(family_id), val(child_id), val(interval_bed.baseName), path("${child_id}.${interval_bed.baseName}.vcf.gz"),   path("${child_id}.${interval_bed.baseName}.vcf.gz.tbi"),   emit: child_vcf
-        tuple val(family_id), val(child_id), val(interval_bed.baseName), path("${child_id}.${interval_bed.baseName}.g.vcf.gz"), path("${child_id}.${interval_bed.baseName}.g.vcf.gz.tbi"), emit: child_gvcf
-    
-        tuple val(family_id), val(p1_id),    val(interval_bed.baseName), path("${p1_id}.${interval_bed.baseName}.vcf.gz"),     path("${p1_id}.${interval_bed.baseName}.vcf.gz.tbi"),     emit: p1_vcf
-        tuple val(family_id), val(p1_id),    val(interval_bed.baseName), path("${p1_id}.${interval_bed.baseName}.g.vcf.gz"),   path("${p1_id}.${interval_bed.baseName}.g.vcf.gz.tbi"),   emit: p1_gvcf
-    
-        tuple val(family_id), val(p2_id),    val(interval_bed.baseName), path("${p2_id}.${interval_bed.baseName}.vcf.gz"),     path("${p2_id}.${interval_bed.baseName}.vcf.gz.tbi"),     emit: p2_vcf
-        tuple val(family_id), val(p2_id),    val(interval_bed.baseName), path("${p2_id}.${interval_bed.baseName}.g.vcf.gz"),   path("${p2_id}.${interval_bed.baseName}.g.vcf.gz.tbi"),   emit: p2_gvcf
+    record(
+        family_id: family_id,
+        interval: interval_bed.baseName,
+        child_id: child_id,
+        child_vcf: file("${child_id}.${interval_bed.baseName}.vcf.gz"),   child_vcf_tbi: file("${child_id}.${interval_bed.baseName}.vcf.gz.tbi"),
+        child_gvcf: file("${child_id}.${interval_bed.baseName}.g.vcf.gz"), child_gvcf_tbi: file("${child_id}.${interval_bed.baseName}.g.vcf.gz.tbi"),
+        p1_id: p1_id,
+        p1_vcf: file("${p1_id}.${interval_bed.baseName}.vcf.gz"),         p1_vcf_tbi: file("${p1_id}.${interval_bed.baseName}.vcf.gz.tbi"),
+        p1_gvcf: file("${p1_id}.${interval_bed.baseName}.g.vcf.gz"),       p1_gvcf_tbi: file("${p1_id}.${interval_bed.baseName}.g.vcf.gz.tbi"),
+        p2_id: p2_id,
+        p2_vcf: file("${p2_id}.${interval_bed.baseName}.vcf.gz"),         p2_vcf_tbi: file("${p2_id}.${interval_bed.baseName}.vcf.gz.tbi"),
+        p2_gvcf: file("${p2_id}.${interval_bed.baseName}.g.vcf.gz"),       p2_gvcf_tbi: file("${p2_id}.${interval_bed.baseName}.g.vcf.gz.tbi")
+    )
+
+    topic:
+    tuple(task.process, 'deeptrio', eval('/opt/deepvariant/bin/deeptrio/run_deeptrio --version 2>/dev/null | grep -oE "[0-9]+[.][0-9]+([.][0-9]+)?" | head -1')) >> 'versions'
 
     script:
     def model_type = task.ext.model_type ?: 'PACBIO'
@@ -220,32 +255,42 @@ process deeptrio_wgs_by_chrom {
 process deeptrio_wgs_50mb_chunk {
     tag "${family_id}_${interval_bed.baseName}"
     container "google/deepvariant:deeptrio-1.10.0"
-    
+
     stageInMode 'copy'
 
     cpus 16
-    memory '32 GB'
+    memory 32.GB
     accelerator 1
     containerOptions '--gpus all'
 
     input:
-    path ref
-    path ref_index
-    tuple val(family_id), \
-          val(child_id), path(child_bam), path(child_bai), \
-          val(p1_id),    path(p1_bam),    path(p1_bai), \
-          val(p2_id),    path(p2_bam),    path(p2_bai), \
-          path(interval_bed)
+    ref: Path
+    ref_index: Path
+    record(
+        family_id: String,
+        child_id: String, child_bam: Path, child_bai: Path,
+        p1_id: String,    p1_bam: Path,    p1_bai: Path,
+        p2_id: String,    p2_bam: Path,    p2_bai: Path,
+        interval_bed: Path
+    )
 
     output:
-    tuple val(family_id), val(child_id), val(interval_bed.baseName), path("${child_id}.${interval_bed.baseName}.vcf.gz"),   path("${child_id}.${interval_bed.baseName}.vcf.gz.tbi"),   emit: child_vcf
-    tuple val(family_id), val(child_id), val(interval_bed.baseName), path("${child_id}.${interval_bed.baseName}.g.vcf.gz"), path("${child_id}.${interval_bed.baseName}.g.vcf.gz.tbi"), emit: child_gvcf
-    
-    tuple val(family_id), val(p1_id),    val(interval_bed.baseName), path("${p1_id}.${interval_bed.baseName}.vcf.gz"),     path("${p1_id}.${interval_bed.baseName}.vcf.gz.tbi"),     emit: p1_vcf
-    tuple val(family_id), val(p1_id),    val(interval_bed.baseName), path("${p1_id}.${interval_bed.baseName}.g.vcf.gz"),   path("${p1_id}.${interval_bed.baseName}.g.vcf.gz.tbi"),   emit: p1_gvcf
-    
-    tuple val(family_id), val(p2_id),    val(interval_bed.baseName), path("${p2_id}.${interval_bed.baseName}.vcf.gz"),     path("${p2_id}.${interval_bed.baseName}.vcf.gz.tbi"),     emit: p2_vcf
-    tuple val(family_id), val(p2_id),    val(interval_bed.baseName), path("${p2_id}.${interval_bed.baseName}.g.vcf.gz"),   path("${p2_id}.${interval_bed.baseName}.g.vcf.gz.tbi"),   emit: p2_gvcf
+    record(
+        family_id: family_id,
+        interval: interval_bed.baseName,
+        child_id: child_id,
+        child_vcf: file("${child_id}.${interval_bed.baseName}.vcf.gz"),   child_vcf_tbi: file("${child_id}.${interval_bed.baseName}.vcf.gz.tbi"),
+        child_gvcf: file("${child_id}.${interval_bed.baseName}.g.vcf.gz"), child_gvcf_tbi: file("${child_id}.${interval_bed.baseName}.g.vcf.gz.tbi"),
+        p1_id: p1_id,
+        p1_vcf: file("${p1_id}.${interval_bed.baseName}.vcf.gz"),         p1_vcf_tbi: file("${p1_id}.${interval_bed.baseName}.vcf.gz.tbi"),
+        p1_gvcf: file("${p1_id}.${interval_bed.baseName}.g.vcf.gz"),       p1_gvcf_tbi: file("${p1_id}.${interval_bed.baseName}.g.vcf.gz.tbi"),
+        p2_id: p2_id,
+        p2_vcf: file("${p2_id}.${interval_bed.baseName}.vcf.gz"),         p2_vcf_tbi: file("${p2_id}.${interval_bed.baseName}.vcf.gz.tbi"),
+        p2_gvcf: file("${p2_id}.${interval_bed.baseName}.g.vcf.gz"),       p2_gvcf_tbi: file("${p2_id}.${interval_bed.baseName}.g.vcf.gz.tbi")
+    )
+
+    topic:
+    tuple(task.process, 'deeptrio', eval('/opt/deepvariant/bin/deeptrio/run_deeptrio --version 2>/dev/null | grep -oE "[0-9]+[.][0-9]+([.][0-9]+)?" | head -1')) >> 'versions'
 
     script:
     def model_type = task.ext.model_type ?: 'PACBIO'
@@ -296,23 +341,39 @@ process deeptrio_wgs_50mb_chunk {
 
 
 process concat_chrom_chunks_vcf {
-    tag { "${meta[0]} - ${meta[1]} - ${meta[2]} (${meta[3]})" }
-    publishDir { "${params.deepvariant_output_dir}/DV_trio/${meta[0]}/by_chrom/${meta[2]}" }, mode: 'copy', overwrite: true
+    tag "${family_id} - ${sample_id} - ${chrom} (${file_type})"
+    publishDir path: { "${params.deepvariant_output_dir}/DV_trio/${family_id}/by_chrom/${chrom}" }, mode: 'copy', overwrite: true
 
     container "community.wave.seqera.io/library/bcftools:1.21--4335bec1d7b44d11"
 
     input:
-    tuple val(meta), path(chunk_files), path(chunk_indices)
+    record(
+        family_id: String,
+        sample_id: String,
+        chrom: String,
+        file_type: String,  // "vcf.gz" or "g.vcf.gz"
+        chunk_files: List<Path>,
+        chunk_indices: List<Path>
+    )
 
     output:
-    tuple val(meta), path("${meta[1]}.${meta[2]}.merged.${meta[3]}"), path("${meta[1]}.${meta[2]}.merged.${meta[3]}.tbi"), emit: merged_file
+    record(
+        family_id: family_id,
+        sample_id: sample_id,
+        chrom: chrom,
+        file_type: file_type,
+        vcf: file("${sample_id}.${chrom}.merged.${file_type}"),
+        vcf_tbi: file("${sample_id}.${chrom}.merged.${file_type}.tbi")
+    )
+
+    topic:
+    tuple(task.process, 'bcftools', eval('bcftools --version 2>&1 | grep -oE "[0-9]+[.][0-9]+([.][0-9]+)?" | head -1')) >> 'versions'
 
     script:
-    def out_file = "${meta[1]}.${meta[2]}.merged.${meta[3]}"
-    def sample_id = meta[1] // e.g. HG003
-    
+    def out_file = "${sample_id}.${chrom}.merged.${file_type}"
+
     // 1. Sort files natively in Groovy to guarantee genomic order
-    def sorted_chunks = chunk_files.sort { a, b -> a.name <=> b.name }
+    def sorted_chunks = chunk_files.toSorted { a, b -> a.name <=> b.name }
     """
     rm -f clean_file_list.txt
     echo "${sample_id}" > correct_sample.txt
@@ -324,7 +385,7 @@ process concat_chrom_chunks_vcf {
         bcftools index -t sanitized/"\$f"
     done
 
-    # 2. Re-read the exact same sorted array names out of the sanitized directory 
+    # 2. Re-read the exact same sorted array names out of the sanitized directory
     # to guarantee they stay in genomic order without using standard ls wildcards
     for f in ${sorted_chunks.join(' ')}; do
         echo "sanitized/\$f" >> clean_file_list.txt
@@ -337,90 +398,106 @@ process concat_chrom_chunks_vcf {
 
     stub:
     """
-    touch ${meta[1]}.${meta[2]}.merged.${meta[3]}
-    touch ${meta[1]}.${meta[2]}.merged.${meta[3]}.tbi
+    touch ${sample_id}.${chrom}.merged.${file_type}
+    touch ${sample_id}.${chrom}.merged.${file_type}.tbi
     """
 }
 
 process concat_wgs_vcf {
-    tag { "${sample_id} Final WGS (${ext})" }
-    publishDir { "${params.deepvariant_output_dir}/DV_trio/${family_id}" }, mode: 'copy', overwrite: true
+    tag "${sample_id} Final WGS (${file_type})"
+    publishDir path: { "${params.deepvariant_output_dir}/DV_trio/${family_id}" }, mode: 'copy', overwrite: true
 
     container "community.wave.seqera.io/library/bcftools:1.21--4335bec1d7b44d11"
 
     input:
-        tuple val(family_id), val(sample_id), path(chrom_files), path(tbis)
-        val ext // Pass either "vcf.gz" or "g.vcf.gz"
+    record(
+        family_id: String,
+        sample_id: String,
+        file_type: String,  // "vcf.gz" or "g.vcf.gz"
+        chrom_files: List<Path>,
+        tbis: List<Path>
+    )
 
     output:
-        tuple val(family_id), val(sample_id), path("${sample_id}.${ext}"), path("${sample_id}.${ext}.tbi"), emit: merged
+    record(
+        family_id: family_id,
+        sample_id: sample_id,
+        file_type: file_type,
+        vcf: file("${sample_id}.${file_type}"),
+        vcf_tbi: file("${sample_id}.${file_type}.tbi")
+    )
+
+    topic:
+    tuple(task.process, 'bcftools', eval('bcftools --version 2>&1 | grep -oE "[0-9]+[.][0-9]+([.][0-9]+)?" | head -1')) >> 'versions'
 
     script:
-    // 1. Create a map of staged filenames to make lookups fast and simple
-    // e.g. ["HG003.chr15.merged.g.vcf.gz": "HG003.chr15.merged.g.vcf.gz"]
-    def staged_map = chrom_files.collectEntries { f -> [f.name, f] }
+    // 1. Staged filenames, e.g. "HG003.chr15.merged.g.vcf.gz"
+    def staged_names = chrom_files.collect { f -> f.name }
 
     // 2. Define the desired order of chromosomes
-    def chrom_order = (1..22).collect { num -> "chr${num}" } + ['chrX', 'chrY']
+    def chrom_order = (1..22).collect { num -> "chr${num}" }.toList() + ['chrX', 'chrY']
 
     // 3. Build a list of files that exist in our input, ordered by chromosome
-    def ordered_files = []
-    chrom_order.each { chrom ->
-        // Dynamically find the staged file for this chromosome
-        def matched_file = staged_map.keySet().find { name -> 
-            name.contains(".${chrom}.") && name.endsWith(".${ext}") 
+    def ordered_files = chrom_order
+        .collect { chrom ->
+            staged_names.find { name -> name.contains(".${chrom}.") && name.endsWith(".${file_type}") }
         }
-        if (matched_file) {
-            ordered_files << matched_file
-        }
-    }
+        .findAll { name -> name != null }
     """
     rm -f wgs_list.txt
-    
+
     # Write the perfectly ordered staged filenames straight to the file list
-    ${ordered_files.collect { file -> "echo '$file' >> wgs_list.txt" }.join('\n')}
+    ${ordered_files.collect { name -> "echo '$name' >> wgs_list.txt" }.join('\n')}
     # Safe to use --naive here because whole chromosomes do not overlap coordinates
     bcftools concat \
         --naive \
         -f wgs_list.txt \
         -O z \
-        -o ${sample_id}.${ext}
+        -o ${sample_id}.${file_type}
 
-    bcftools index -t ${sample_id}.${ext}
+    bcftools index -t ${sample_id}.${file_type}
     """
-    
+
     stub:
     """
-    touch ${sample_id}.${ext}
-    touch ${sample_id}.${ext}.tbi
+    touch ${sample_id}.${file_type}
+    touch ${sample_id}.${file_type}.tbi
     """
 }
 
 
 process concat_chrom_chunks_vcf_singleton {
-    tag { "${meta[0]} - ${meta[1]} (${meta[2]})" }
-    publishDir { "${params.deepvariant_output_dir}/singletons/${meta[0]}/by_chrom" }, mode: 'copy', overwrite: true
+    tag "${sample_id} - ${chrom} (${file_type})"
+    publishDir path: { "${params.deepvariant_output_dir}/singletons/${sample_id}/by_chrom" }, mode: 'copy', overwrite: true
 
     container "community.wave.seqera.io/library/bcftools:1.21--4335bec1d7b44d11"
 
     input:
-    // meta structure: [sample_id, chrom, file_type] e.g. ["HG001", "chr1", "vcf.gz"]
-    tuple val(meta), path(chunk_files), path(chunk_indices)
+    record(
+        sample_id: String,
+        chrom: String,
+        file_type: String,  // "vcf.gz" or "g.vcf.gz"
+        chunk_files: List<Path>,
+        chunk_indices: List<Path>
+    )
 
     output:
-    tuple val("${meta[0]}"), val("${meta[2]}"), path("${meta[0]}.${meta[1]}.merged.${meta[2]}"), path("${meta[0]}.${meta[1]}.merged.${meta[2]}.tbi"), emit: chrom_merged_file
+    record(
+        sample_id: sample_id,
+        chrom: chrom,
+        file_type: file_type,
+        vcf: file("${sample_id}.${chrom}.merged.${file_type}"),
+        vcf_tbi: file("${sample_id}.${chrom}.merged.${file_type}.tbi")
+    )
 
-
-
+    topic:
+    tuple(task.process, 'bcftools', eval('bcftools --version 2>&1 | grep -oE "[0-9]+[.][0-9]+([.][0-9]+)?" | head -1')) >> 'versions'
 
     script:
-    def sample_id = meta[0]
-    def chrom     = meta[1]
-    def file_type = meta[2]
     def out_file  = "${sample_id}.${chrom}.merged.${file_type}"
 
     // Sort chunk files in Groovy using natural alphanumeric version sort
-    def sorted_chunks = chunk_files.sort { a, b ->
+    def sorted_chunks = chunk_files.toSorted { a, b ->
         a.name.tokenize('.').first() <=> b.name.tokenize('.').first()
     }
     """
@@ -446,23 +523,36 @@ process concat_chrom_chunks_vcf_singleton {
 
     stub:
     """
-    touch ${meta[0]}.${meta[1]}.merged.${meta[2]}
-    touch ${meta[0]}.${meta[1]}.merged.${meta[2]}.tbi
+    touch ${sample_id}.${chrom}.merged.${file_type}
+    touch ${sample_id}.${chrom}.merged.${file_type}.tbi
     """
 }
 
 
 process concat_full_genome_vcf_singleton {
-    tag { "${sample_id} (${file_type})" }
-    publishDir { "${params.deepvariant_output_dir}/singletons/${sample_id}" }, mode: 'copy', overwrite: true
+    tag "${sample_id} (${file_type})"
+    publishDir path: { "${params.deepvariant_output_dir}/singletons/${sample_id}" }, mode: 'copy', overwrite: true
 
     container "community.wave.seqera.io/library/bcftools:1.21--4335bec1d7b44d11"
 
     input:
-    tuple val(sample_id), val(file_type), path(chrom_vcfs), path(chrom_tbis)
+    record(
+        sample_id: String,
+        file_type: String,  // "vcf.gz" or "g.vcf.gz"
+        chrom_vcfs: List<Path>,
+        chrom_tbis: List<Path>
+    )
 
     output:
-    tuple val(sample_id), path("${sample_id}.deepvariant.${file_type}"), path("${sample_id}.deepvariant.${file_type}.tbi"), emit: genome_vcf
+    record(
+        sample_id: sample_id,
+        file_type: file_type,
+        vcf: file("${sample_id}.deepvariant.${file_type}"),
+        vcf_tbi: file("${sample_id}.deepvariant.${file_type}.tbi")
+    )
+
+    topic:
+    tuple(task.process, 'bcftools', eval('bcftools --version 2>&1 | grep -oE "[0-9]+[.][0-9]+([.][0-9]+)?" | head -1')) >> 'versions'
 
     script:
     def out_file = "${sample_id}.deepvariant.${file_type}"
@@ -483,29 +573,41 @@ process concat_full_genome_vcf_singleton {
 }
 
 process deepvariant_wgs_parabricks {
-    
-    tag { "${sample_id}" }
-    publishDir { "${params.deepvariant_output_dir}/${sample_id}" }, mode: 'copy', overwrite: true
-    
-    
+
+    tag "${sample_id}"
+    publishDir path: { "${params.deepvariant_output_dir}/${sample_id}" }, mode: 'copy', overwrite: true
+
+
     container "nvcr.io/nvidia/clara/clara-parabricks:4.7.1-1"
 
-    // 2. Add GPU directives for Nextflow & Docker/Apptainer container runtime
+    // 2. Add GPU directives for Nextflow & Docker container runtime
     accelerator 1
     containerOptions '--gpus all'
 
     input:
-    path ref                                                          // Reference genome FASTA
-    path ref_index                                                    // Reference index (.fai)
-    tuple val(sample_id), path(bam), path(bam_index)                 // Aligned BAM + index
+    ref: Path        // Reference genome FASTA
+    ref_index: Path  // Reference index (.fai)
+    record(          // Aligned BAM + index
+        sample_id: String,
+        bam: Path,
+        bai: Path
+    )
 
     output:
-    tuple val(sample_id), path("${sample_id}.deepvariant.vcf.gz"), path("${sample_id}.deepvariant.vcf.gz.tbi"), emit: vcf
-    tuple val(sample_id), path("${sample_id}.deepvariant.g.vcf.gz"), path("${sample_id}.deepvariant.g.vcf.gz.tbi"), emit: gvcf
+    record(
+        sample_id: sample_id,
+        vcf: file("${sample_id}.deepvariant.vcf.gz"),
+        vcf_tbi: file("${sample_id}.deepvariant.vcf.gz.tbi"),
+        gvcf: file("${sample_id}.deepvariant.g.vcf.gz"),
+        gvcf_tbi: file("${sample_id}.deepvariant.g.vcf.gz.tbi")
+    )
+
+    topic:
+    tuple(task.process, 'parabricks', eval('pbrun version 2>&1 | grep -oE "[0-9]+[.][0-9]+([.][0-9]+)?" | head -1')) >> 'versions'
 
     script:
     def model_type = task.ext.model_type ?: 'pacbio'
-    
+
     """
     pbrun deepvariant \\
         --ref ${ref} \\
@@ -526,26 +628,37 @@ process deepvariant_wgs_parabricks {
 }
 
 process deepvariant_wgs {
-    
-    tag { "${sample_id}" }
-    publishDir { "${params.deepvariant_output_dir}/${sample_id}" }, mode: 'copy', overwrite: true
-    
+
+    tag "${sample_id}"
+    publishDir path: { "${params.deepvariant_output_dir}/${sample_id}" }, mode: 'copy', overwrite: true
+
     container "google/deepvariant:1.10.0"
 
     input:
-    path ref                                                          // Reference genome FASTA
-    path ref_index                                                    // Reference index (.fai)
-    tuple val(sample_id), path(bam), path(bam_index)                 // Aligned BAM + index
+    ref: Path        // Reference genome FASTA
+    ref_index: Path  // Reference index (.fai)
+    record(          // Aligned BAM + index
+        sample_id: String,
+        bam: Path,
+        bai: Path
+    )
 
     output:
-    tuple val(sample_id), path("${sample_id}.deepvariant.vcf.gz"), path("${sample_id}.deepvariant.vcf.gz.tbi"), emit: vcf_tuple
-    tuple val(sample_id), path("${sample_id}.deepvariant.g.vcf.gz"), path("${sample_id}.deepvariant.g.vcf.gz.tbi"), emit: gvcf_tuple
-    
+    record(
+        sample_id: sample_id,
+        vcf: file("${sample_id}.deepvariant.vcf.gz"),
+        vcf_tbi: file("${sample_id}.deepvariant.vcf.gz.tbi"),
+        gvcf: file("${sample_id}.deepvariant.g.vcf.gz"),
+        gvcf_tbi: file("${sample_id}.deepvariant.g.vcf.gz.tbi")
+    )
+
+    topic:
+    tuple(task.process, 'deepvariant', eval('/opt/deepvariant/bin/run_deepvariant --version 2>/dev/null | grep -oE "[0-9]+[.][0-9]+([.][0-9]+)?" | head -1')) >> 'versions'
 
     script:
     //def args = task.ext.args ?: ''
     def model_type = task.ext.model_type ?: 'PACBIO'
-    
+
     """
     /opt/deepvariant/bin/run_deepvariant \\
         --model_type ${model_type} \\
@@ -553,7 +666,7 @@ process deepvariant_wgs {
         --reads ${bam} \\
         --output_vcf ${sample_id}.deepvariant.vcf.gz \\
         --output_gvcf ${sample_id}.deepvariant.g.vcf.gz \\
-        --num_shards ${task.cpus} 
+        --num_shards ${task.cpus}
     """
 
     stub:
@@ -566,20 +679,34 @@ process deepvariant_wgs {
 }
 
 process DEEPVARIANT_CHUNK {
-    tag { "${sample_id}_${interval_bed.baseName}" }
+    tag "${sample_id}_${interval_bed.baseName}"
     container "google/deepvariant:1.10.0"
-    
 
-    
+
+
 
     input:
-        path ref
-        path ref_index
-        tuple val(sample_id), path(bam), path(bai), path(interval_bed) // 50MB chunk bed file e.g. chr1_0_50000000.bed
+    ref: Path
+    ref_index: Path
+    record(
+        sample_id: String,
+        bam: Path,
+        bai: Path,
+        interval_bed: Path  // 50MB chunk bed file e.g. chr1_0_50000000.bed
+    )
 
     output:
-        tuple val(sample_id), path("${sample_id}.${interval_bed.baseName}.vcf.gz"),   path("${sample_id}.${interval_bed.baseName}.vcf.gz.tbi"),   emit: vcf
-        tuple val(sample_id), path("${sample_id}.${interval_bed.baseName}.g.vcf.gz"), path("${sample_id}.${interval_bed.baseName}.g.vcf.gz.tbi"), emit: gvcf
+    record(
+        sample_id: sample_id,
+        interval: interval_bed.baseName,
+        vcf: file("${sample_id}.${interval_bed.baseName}.vcf.gz"),
+        vcf_tbi: file("${sample_id}.${interval_bed.baseName}.vcf.gz.tbi"),
+        gvcf: file("${sample_id}.${interval_bed.baseName}.g.vcf.gz"),
+        gvcf_tbi: file("${sample_id}.${interval_bed.baseName}.g.vcf.gz.tbi")
+    )
+
+    topic:
+    tuple(task.process, 'deepvariant', eval('/opt/deepvariant/bin/run_deepvariant --version 2>/dev/null | grep -oE "[0-9]+[.][0-9]+([.][0-9]+)?" | head -1')) >> 'versions'
 
     script:
     def model_type = task.ext.model_type ?: 'PACBIO'

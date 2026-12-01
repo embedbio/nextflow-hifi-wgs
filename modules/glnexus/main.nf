@@ -1,21 +1,33 @@
+nextflow.enable.types = true
+
 process glnexus_trio_by_chrom {
-    tag { "${family_id}_${chrom}" }
-    
+    tag "${family_id}_${chrom}"
+
     container "quay.io/mlin/glnexus:v1.2.7"
 
     input:
-    tuple val(family_id), \
-          path(child_gvcf), path(child_tbi), \
-          path(p1_gvcf),    path(p1_tbi), \
-          path(p2_gvcf),    path(p2_tbi), \
-          val(chrom)
-    path glnexus_bed
+    record(
+        family_id: String,
+        chrom: String,
+        child_gvcf: Path, child_tbi: Path,
+        p1_gvcf: Path,    p1_tbi: Path,
+        p2_gvcf: Path,    p2_tbi: Path
+    )
+    glnexus_bed: Path
 
     output:
-    tuple val(family_id), path("${family_id}.${chrom}.joint.vcf.gz"), path("${family_id}.${chrom}.joint.vcf.gz.tbi"), emit: joint_vcf
+    record(
+        family_id: family_id,
+        chrom: chrom,
+        vcf: file("${family_id}.${chrom}.joint.vcf.gz"),
+        vcf_tbi: file("${family_id}.${chrom}.joint.vcf.gz.tbi")
+    )
+
+    topic:
+    tuple(task.process, 'glnexus', eval('glnexus_cli --help 2>&1 | grep -oE "release v[0-9]+[.][0-9]+([.][0-9]+)?" | head -1 | sed "s/release v//"')) >> 'versions'
 
     script:
-    def avail_mem = (task.memory.toGiga() * 0.85).toInteger()
+    def avail_mem = (task.memory.toGiga() * 85).intdiv(100)  // 85% of task memory, in whole GB
     """
     set -euo pipefail
 
@@ -56,16 +68,27 @@ process glnexus_trio_by_chrom {
 }
 
 process concat_glnexus_vcf {
-    tag { "${family_id}" }
-    publishDir { "${params.glnexus_output_dir}/${family_id}" }, mode: 'copy', overwrite: true
+    tag "${family_id}"
+    publishDir path: { "${params.glnexus_output_dir}/${family_id}" }, mode: 'copy', overwrite: true
 
     container "quay.io/biocontainers/bcftools:1.21--h8b25389_0"
 
     input:
-    tuple val(family_id), path(vcfs), path(tbis)
+    record(
+        family_id: String,
+        vcfs: List<Path>,
+        tbis: List<Path>
+    )
 
     output:
-    tuple val(family_id), path("${family_id}.joint.vcf.gz"), path("${family_id}.joint.vcf.gz.tbi"), emit: merged
+    record(
+        family_id: family_id,
+        vcf: file("${family_id}.joint.vcf.gz"),
+        vcf_tbi: file("${family_id}.joint.vcf.gz.tbi")
+    )
+
+    topic:
+    tuple(task.process, 'bcftools', eval('bcftools --version 2>&1 | grep -oE "[0-9]+[.][0-9]+([.][0-9]+)?" | head -1')) >> 'versions'
 
     script:
     """
@@ -73,7 +96,7 @@ process concat_glnexus_vcf {
         --allow-overlaps \
         --output-type z \
         --output ${family_id}.joint.vcf.gz \
-        ${vcfs}
+        ${vcfs.join(' ')}
 
     tabix -p vcf ${family_id}.joint.vcf.gz
     """

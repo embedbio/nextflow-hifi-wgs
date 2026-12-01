@@ -1,61 +1,88 @@
 // subworkflows/local/whatshap_trio_phase_by_chrom/main.nf
+nextflow.enable.types = true
+
 include { WHATSHAP_PHASE_CHROM }    from '../../modules/whatshap'
 include { CONCAT_PHASED_VCFS }      from '../../modules/whatshap'
 include { WHATSHAP_STATS_HAPLOTAG } from '../../modules/whatshap'
 
 workflow WHATSHAP_TRIO_PHASE_BY_CHROM {
     take:
-    glnexus_vcf_ch  // tuple(family_id, vcf, tbi) -- e.g. GLNEXUS_TRIO.out
-    trio_bam_ch     // tuple(family_id, child_id, child_bam, child_bai, p1_id, p1_bam, p1_bai, p2_id, p2_bam, p2_bai) -- e.g. trio_bams_assembled
-    ch_reference    // value channel: path to reference fasta
-    ch_ref_index    // value channel: path to reference fasta index
-    chromosomes     // channel.fromList(params.chromosomes)
+    glnexus_vcf_ch: Channel<WhatshapJointVcf>  // e.g. GLNEXUS_TRIO output
+    trio_bam_ch: Channel<WhatshapTrio>         // e.g. the assembled trio records
+    ch_reference: Path                         // reference fasta
+    ch_ref_index: Path                         // reference fasta index
+    chromosomes: Channel<String>               // channel.fromList(params.chromosomes)
 
     main:
     // Attach each family's joint-called VCF to its trio BAMs
-    ch_trio_input = glnexus_vcf_ch.join(trio_bam_ch, by: 0)
-        // [family_id, vcf, vcf_tbi, child_id, child_bam, child_bai, p1_id, p1_bam, p1_bai, p2_id, p2_bam, p2_bai]
-
-    // Split ch_trio_input into two branches so it isn't consumed twice
-    ch_trio_input.multiMap { row ->
-        phase: row
-        child_info: tuple(row[0], row[3], row[4], row[5], row[6], row[9])
-        // [family_id, child_id, child_bam, child_bai, p1_id, p2_id]
-    }.set { ch_split }
+    trio_input_ch = glnexus_vcf_ch.join(trio_bam_ch, by: 'family_id')
 
     // Scatter: combine each trio with every chromosome
-    ch_phase_input = ch_split.phase
+    phase_input_ch = trio_input_ch
         .combine(chromosomes)
-        .map { family_id, vcf, vcf_tbi, child_id, child_bam, child_bai,
-               p1_id, p1_bam, p1_bai, p2_id, p2_bam, p2_bai, chrom ->
-            tuple(family_id, chrom, vcf, vcf_tbi,
-                  child_id, child_bam, child_bai,
-                  p1_id, p1_bam, p1_bai,
-                  p2_id, p2_bam, p2_bai)
-        }
+        .map { trio, chrom -> trio + record(chrom: chrom) }
 
     // Phase each chromosome independently
-    WHATSHAP_PHASE_CHROM(ch_phase_input, ch_reference, ch_ref_index)
+    phased_by_chrom_ch = WHATSHAP_PHASE_CHROM(phase_input_ch, ch_reference, ch_ref_index)
 
     // Gather: group per-chrom results by family_id, then concatenate
-    // WHATSHAP_PHASE_CHROM.out.phased_vcf emits [family_id, phased_vcf]
-    ch_to_merge = WHATSHAP_PHASE_CHROM.out.phased_vcf
-        .groupTuple(by: 0)
-        // [family_id, [chr1.vcf.gz, chr2.vcf.gz, ...]]
+    to_merge_ch = phased_by_chrom_ch
+        .map { r -> tuple(r.family_id, r) }
+        .groupBy()
+        .map { family_id, chroms ->
+            record(
+                family_id: family_id,
+                phased_vcfs: chroms.collect { r -> r.phased_vcf }.toList(),
+                phased_vcfs_tbi: chroms.collect { r -> r.phased_vcf_tbi }.toList()
+            )
+        }
 
-    CONCAT_PHASED_VCFS(ch_to_merge)
+    merged_ch = CONCAT_PHASED_VCFS(to_merge_ch)
 
     // Post-phase: stats + haplotag on the merged VCF
-    // CONCAT_PHASED_VCFS.out.merged_vcf emits [family_id, merged_vcf, merged_tbi]
-    ch_stats_input = CONCAT_PHASED_VCFS.out.merged_vcf
-        .join(ch_split.child_info, by: 0)
-        // [family_id, merged_vcf, merged_tbi, child_id, child_bam, child_bai, p1_id, p2_id]
+    stats_input_ch = merged_ch
+        .map { m -> record(family_id: m.family_id, vcf: m.phased_vcf, vcf_tbi: m.phased_vcf_tbi) }
+        .join(trio_bam_ch, by: 'family_id')
 
-    WHATSHAP_STATS_HAPLOTAG(ch_stats_input, ch_reference, ch_ref_index)
+    haplotag_ch = WHATSHAP_STATS_HAPLOTAG(stats_input_ch, ch_reference, ch_ref_index)
 
+    // The two outputs are kept separate (instead of joined) so that downstream
+    // annotation of the phased VCF does not wait for haplotagging.
     emit:
-    phased_vcf      = CONCAT_PHASED_VCFS.out.merged_vcf       // [family_id, vcf, tbi]
-    haplotagged_bam = WHATSHAP_STATS_HAPLOTAG.out.haplotagged_bam
-    block_stats     = WHATSHAP_STATS_HAPLOTAG.out.block_stats
-    block_gtf       = WHATSHAP_STATS_HAPLOTAG.out.block_gtf
+    phased_vcf: Channel<WhatshapPhasedVcf> = merged_ch
+    haplotagged: Channel<WhatshapHaplotagged> = haplotag_ch
+}
+
+record WhatshapJointVcf {
+    family_id: String
+    vcf: Path
+    vcf_tbi: Path
+}
+
+record WhatshapTrio {
+    family_id: String
+    child_id: String
+    child_bam: Path
+    child_bai: Path
+    p1_id: String
+    p1_bam: Path
+    p1_bai: Path
+    p2_id: String
+    p2_bam: Path
+    p2_bai: Path
+}
+
+record WhatshapPhasedVcf {
+    family_id: String
+    phased_vcf: Path
+    phased_vcf_tbi: Path
+}
+
+record WhatshapHaplotagged {
+    family_id: String
+    child_id: String
+    haplotagged_bam: Path
+    ped_file: Path
+    block_stats: Path
+    block_gtf: Path
 }

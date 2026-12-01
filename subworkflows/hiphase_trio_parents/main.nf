@@ -1,3 +1,5 @@
+nextflow.enable.types = true
+
 include { hiphase_small_variants } from '../../modules/pbtools'
 
 // Runs the existing per-sample hiphase_small_variants process on just the two
@@ -7,33 +9,48 @@ include { hiphase_small_variants } from '../../modules/pbtools'
 workflow HIPHASE_TRIO_PARENTS {
 
     take:
-    deeptrio_vcf_ch // tuple(family_id, sample_id, vcf, tbi) -- e.g. DEEPTRIO_WGS.out.vcf
-    aligned_bam_ch  // tuple(sample_id, bam, bai) -- e.g. individual_aligned_bams
-    sample_roles_ch // tuple(sample_id, role)
-    ref_file        // path(reference_fasta)
-    ref_index_file  // path(reference_fai)
+    deeptrio_vcf_ch: Channel<HiphaseTrioVcf>  // per-sample DeepTrio VCFs, with each sample's role
+    aligned_bam_ch: Channel<HiphaseTrioBam>   // per-sample aligned BAMs
+    ref_file: Path
+    ref_index_file: Path
 
     main:
-    // Keep only parent1/parent2 samples and drop family_id/role -- hiphase
-    // here phases each parent independently, one sample at a time
-    parents_vcf_ch = deeptrio_vcf_ch
-        .map { _family_id, sample_id, vcf, tbi -> tuple(sample_id, vcf, tbi) }
-        .join(sample_roles_ch, by: 0)
-        .filter { _sample_id, _vcf, _tbi, role -> role == 'parent1' || role == 'parent2' }
-        .map { sample_id, vcf, tbi, _role -> tuple(sample_id, vcf, tbi) }
+    // Keep only parent1/parent2 samples -- hiphase here phases each parent
+    // independently, one sample at a time
+    hiphase_input_ch = deeptrio_vcf_ch
+        .filter { s -> s.role == 'parent1' || s.role == 'parent2' }
+        .join(aligned_bam_ch, by: 'sample_id')
 
-    hiphase_input_ch = parents_vcf_ch
-        .join(aligned_bam_ch, by: 0)
-        // -> tuple(sample_id, vcf, tbi, bam, bai)
-
-    hiphase_small_variants(
+    hiphase_ch = hiphase_small_variants(
         hiphase_input_ch,
         ref_file,
         ref_index_file
     )
 
     emit:
-    phased_vcf      = hiphase_small_variants.out.phased_vcf       // tuple(sample_id, vcf, tbi)
-    haplotagged_bam = hiphase_small_variants.out.haplotagged_bam  // tuple(sample_id, bam, bai)
-    stats           = hiphase_small_variants.out.stats            // tuple(sample_id, stats, blocks, summary)
+    phased: Channel<HiphaseParent> = hiphase_ch
+}
+
+record HiphaseTrioVcf {
+    sample_id: String
+    role: String
+    vcf: Path
+    vcf_tbi: Path
+}
+
+record HiphaseTrioBam {
+    sample_id: String
+    bam: Path
+    bai: Path
+}
+
+record HiphaseParent {
+    sample_id: String
+    phased_vcf: Path
+    phased_vcf_tbi: Path
+    haplotagged_bam: Path
+    haplotagged_bai: Path
+    stats: Path
+    blocks: Path
+    summary: Path
 }

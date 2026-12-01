@@ -1,27 +1,40 @@
-
-
-
+nextflow.enable.types = true
 
 process annotate_vep {
     tag "${sample_id}"
     container 'ensemblorg/ensembl-vep:latest'
     containerOptions "--user \$(id -u):\$(id -g)"
-    publishDir { "${params.vep_output_dir}/${sample_id}" }, mode: 'copy', overwrite: true
-    
+    publishDir path: { "${params.vep_output_dir}/${sample_id}" }, mode: 'copy', overwrite: true
+
     input:
-    tuple val(sample_id), path(phased_vcf), path(phased_tbi)
-    path pigeon_gtf
-    path pigeon_tbi
-    path reference, stageAs: 'reference.fasta'
-    path reference_fai, stageAs: 'reference.fasta.fai'
-    
+    record(
+        sample_id: String,
+        phased_vcf: Path,
+        phased_tbi: Path
+    )
+    pigeon_gtf: Path
+    pigeon_tbi: Path
+    reference: Path
+    reference_fai: Path
+
+    stage:
+    stageAs reference, 'reference.fasta'
+    stageAs reference_fai, 'reference.fasta.fai'
+
     output:
-    tuple val(sample_id), path("${outfile}"), path("${outfile}.tbi"), emit: vep_vcf
-    
+    record(
+        sample_id: sample_id,
+        vep_vcf: file("${sample_id}.phased.vep.vcf.gz"),
+        vep_vcf_tbi: file("${sample_id}.phased.vep.vcf.gz.tbi")
+    )
+
+    topic:
+    tuple(task.process, 'ensembl-vep', eval('vep --help 2>/dev/null | grep -oE "[0-9]+[.][0-9]+([.][0-9]+)?" | head -1')) >> 'versions'
+
     script:
-    outfile = "${sample_id}.phased.vep.vcf.gz"
-    warning_file = "${sample_id}.vep_warnings.txt"
-   
+    def outfile = "${sample_id}.phased.vep.vcf.gz"
+    def warning_file = "${sample_id}.vep_warnings.txt"
+
     """
     vep -i ${phased_vcf} \
         -o ${outfile} \

@@ -1,130 +1,457 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com///nextflow_schema.json",
-  "title": " pipeline parameters",
-  "description": "",
-  "type": "object",
-  "properties": {
-    "samplesheet": {
-      "type": "string"
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://raw.githubusercontent.com/embedbio/nextflow-hifi-wgs/master/nextflow_schema.json",
+    "title": "embedbio/nextflow-hifi-wgs pipeline parameters",
+    "description": "PacBio HiFi whole-genome sequencing pipeline: alignment, small variant, structural variant and tandem repeat calling, phasing, methylation and annotation for singletons and trios.",
+    "type": "object",
+    "$defs": {
+        "workflow_options": {
+            "title": "Workflow options",
+            "type": "object",
+            "fa_icon": "fas fa-project-diagram",
+            "description": "Select which workflow to run.",
+            "required": [
+                "entry"
+            ],
+            "properties": {
+                "entry": {
+                    "type": "string",
+                    "description": "Workflow to run.",
+                    "default": "WGS_SINGLETON",
+                    "enum": [
+                        "WGS_SINGLETON",
+                        "POST_ALIGNMENT_ONLY",
+                        "WGS_TRIO",
+                        "WGS_TRIO_ALIGNED",
+                        "TRIO_FROM_DEEPTRIO"
+                    ],
+                    "help_text": "Only the samplesheet for the selected entry is required: `samplesheet` for WGS_SINGLETON and POST_ALIGNMENT_ONLY, `trio_samplesheet` for WGS_TRIO, `trio_aligned_samplesheet` for WGS_TRIO_ALIGNED, and `trio_gvcf_samplesheet` for TRIO_FROM_DEEPTRIO.",
+                    "fa_icon": "fas fa-route"
+                },
+                "help": {
+                    "type": "boolean",
+                    "description": "Print the available workflows and exit.",
+                    "default": false,
+                    "fa_icon": "fas fa-question-circle",
+                    "hidden": true
+                }
+            }
+        },
+        "input_output_options": {
+            "title": "Input/output options",
+            "type": "object",
+            "fa_icon": "fas fa-terminal",
+            "description": "Samplesheets and the root output directory. Only the samplesheet for the selected entry is required.",
+            "required": [
+                "output_dir"
+            ],
+            "properties": {
+                "samplesheet": {
+                    "type": "string",
+                    "format": "file-path",
+                    "description": "Samplesheet for WGS_SINGLETON or POST_ALIGNMENT_ONLY.",
+                    "fa_icon": "fas fa-file-csv",
+                    "help_text": "WGS_SINGLETON columns: `sample_id`, `bam_file` (unaligned). POST_ALIGNMENT_ONLY columns: `sample_id`, `bam_file`, `bai_file` (aligned).",
+                    "pattern": "^\\S+\\.(csv|tsv)$",
+                    "mimetype": "text/csv"
+                },
+                "trio_samplesheet": {
+                    "type": "string",
+                    "format": "file-path",
+                    "description": "Samplesheet for WGS_TRIO.",
+                    "fa_icon": "fas fa-file-csv",
+                    "help_text": "Columns: `family_id`, `sample_id`, `role`, `bam` (unaligned).",
+                    "pattern": "^\\S+\\.(csv|tsv)$",
+                    "mimetype": "text/csv"
+                },
+                "trio_aligned_samplesheet": {
+                    "type": "string",
+                    "format": "file-path",
+                    "description": "Samplesheet for WGS_TRIO_ALIGNED.",
+                    "fa_icon": "fas fa-file-csv",
+                    "help_text": "Columns: `family_id`, `sample_id`, `role`, `aligned_bam`, `aligned_bai`.",
+                    "pattern": "^\\S+\\.(csv|tsv)$",
+                    "mimetype": "text/csv"
+                },
+                "trio_gvcf_samplesheet": {
+                    "type": "string",
+                    "format": "file-path",
+                    "description": "Samplesheet for TRIO_FROM_DEEPTRIO.",
+                    "fa_icon": "fas fa-file-csv",
+                    "help_text": "Columns: `family_id`, `sample_id`, `role`, `aligned_bam`, `aligned_bai`, `vcf`, `vcf_tbi`, `gvcf`, `gvcf_tbi`.",
+                    "pattern": "^\\S+\\.(csv|tsv)$",
+                    "mimetype": "text/csv"
+                },
+                "output_dir": {
+                    "type": "string",
+                    "format": "directory-path",
+                    "description": "Root output directory for results.",
+                    "default": "s3://embedbio-results/hifi-wgs-output",
+                    "fa_icon": "fas fa-folder-open",
+                    "help_text": "Per-tool output directories default to subdirectories of this path."
+                }
+            }
+        },
+        "reference_genome_options": {
+            "title": "Reference genome options",
+            "type": "object",
+            "fa_icon": "fas fa-dna",
+            "description": "Reference genome and alignment index.",
+            "required": [
+                "reference",
+                "reference_index"
+            ],
+            "properties": {
+                "reference": {
+                    "type": "string",
+                    "format": "file-path",
+                    "description": "Reference genome FASTA.",
+                    "default": "s3://pacbio-hifi-human-wgs-reference/dataset/hifi-wdl-resources-v2.0.0/GRCh38/human_GRCh38_no_alt_analysis_set.fasta",
+                    "fa_icon": "fas fa-dna",
+                    "pattern": "^\\S+\\.fn?a(sta)?(\\.gz)?$"
+                },
+                "reference_index": {
+                    "type": "string",
+                    "format": "file-path",
+                    "description": "FASTA index (.fai) for the reference.",
+                    "default": "s3://pacbio-hifi-human-wgs-reference/dataset/hifi-wdl-resources-v2.0.0/GRCh38/human_GRCh38_no_alt_analysis_set.fasta.fai",
+                    "fa_icon": "fas fa-dna",
+                    "pattern": "^\\S+\\.fai$",
+                    "help_text": "Defaults to `<reference>.fai`."
+                },
+                "mmi": {
+                    "type": "string",
+                    "format": "file-path",
+                    "description": "pbmm2 index of the reference, used by WGS_TRIO.",
+                    "default": "s3://aindap-pb-resources/human_GRCh38_no_alt_analysis_set.mmi",
+                    "fa_icon": "fas fa-dna",
+                    "pattern": "^\\S+\\.mmi$",
+                    "help_text": "WGS_SINGLETON aligns against the FASTA instead."
+                }
+            }
+        },
+        "variant_calling_options": {
+            "title": "Variant calling options",
+            "type": "object",
+            "fa_icon": "fas fa-code-branch",
+            "description": "DeepVariant/DeepTrio intervals and GLnexus/WhatsHap settings.",
+            "properties": {
+                "bed_dir": {
+                    "type": "string",
+                    "format": "directory-path",
+                    "description": "Directory of DeepVariant interval BED chunks (singleton entries).",
+                    "default": "s3://pacbio-datasets/resources/deepvariant-regions-chunks",
+                    "fa_icon": "fas fa-folder"
+                },
+                "intervals_dir": {
+                    "type": "string",
+                    "format": "directory-path",
+                    "description": "Directory of DeepTrio interval BED chunks (trio entries).",
+                    "default": "s3://pacbio-datasets/resources/deepvariant-regions-chunks",
+                    "fa_icon": "fas fa-folder"
+                },
+                "glnexus_region_bed": {
+                    "type": "string",
+                    "format": "file-path",
+                    "description": "BED of regions for GLnexus joint calling.",
+                    "default": "s3://pacbio-datasets/resources/glnexus/all_contigs.bed",
+                    "fa_icon": "fas fa-file",
+                    "pattern": "^\\S+\\.bed(\\.gz)?$"
+                },
+                "chromosomes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "Chromosomes to joint-call and phase.",
+                    "default": [
+                        "chr1",
+                        "chr2",
+                        "chr3",
+                        "chr4",
+                        "chr5",
+                        "chr6",
+                        "chr7",
+                        "chr8",
+                        "chr9",
+                        "chr10",
+                        "chr11",
+                        "chr12",
+                        "chr13",
+                        "chr14",
+                        "chr15",
+                        "chr16",
+                        "chr17",
+                        "chr18",
+                        "chr19",
+                        "chr20",
+                        "chr21",
+                        "chr22",
+                        "chrX",
+                        "chrY"
+                    ],
+                    "fa_icon": "fas fa-list"
+                }
+            }
+        },
+        "structural_variant_options": {
+            "title": "Structural variant and tandem repeat options",
+            "type": "object",
+            "fa_icon": "fas fa-random",
+            "description": "Resources and thresholds for sawfish2 and TRGT.",
+            "properties": {
+                "expected_XX_bed": {
+                    "type": "string",
+                    "format": "file-path",
+                    "description": "Expected copy number BED for XX samples (sawfish2).",
+                    "default": "s3://pacbio-datasets/resources/expected_cn/expected_cn.hg38.XX.bed",
+                    "fa_icon": "fas fa-file",
+                    "pattern": "^\\S+\\.bed(\\.gz)?$"
+                },
+                "expected_XY_bed": {
+                    "type": "string",
+                    "format": "file-path",
+                    "description": "Expected copy number BED for XY samples (sawfish2).",
+                    "default": "s3://pacbio-datasets/resources/expected_cn/expected_cn.hg38.XY.bed",
+                    "fa_icon": "fas fa-file",
+                    "pattern": "^\\S+\\.bed(\\.gz)?$"
+                },
+                "excluded_bed": {
+                    "type": "string",
+                    "format": "file-path",
+                    "description": "CNV excluded regions BED (sawfish2).",
+                    "default": "s3://pacbio-datasets/resources/cnv_excluded_regions/annotation_and_common_cnv.hg38.bed.gz",
+                    "fa_icon": "fas fa-file",
+                    "pattern": "^\\S+\\.bed(\\.gz)?$"
+                },
+                "trgt_repeats_bed": {
+                    "type": "string",
+                    "format": "file-path",
+                    "description": "Tandem repeat catalog BED for TRGT.",
+                    "default": "s3://pacbio-datasets/resources/adotto_strchive_20250827.hg38.bed.gz",
+                    "fa_icon": "fas fa-file",
+                    "pattern": "^\\S+\\.bed(\\.gz)?$"
+                },
+                "trgt_max_depth": {
+                    "type": "integer",
+                    "description": "Maximum read depth for TRGT.",
+                    "default": 50,
+                    "minimum": 1,
+                    "fa_icon": "fas fa-calculator"
+                },
+                "trgt_min_mapq": {
+                    "type": "number",
+                    "description": "Minimum mapping quality threshold for TRGT.",
+                    "default": 0.98,
+                    "minimum": 0,
+                    "fa_icon": "fas fa-calculator"
+                }
+            }
+        },
+        "annotation_options": {
+            "title": "Annotation options",
+            "type": "object",
+            "fa_icon": "fas fa-tags",
+            "description": "FastVEP annotation resources.",
+            "properties": {
+                "fastvep_sa_dir": {
+                    "type": "string",
+                    "format": "directory-path",
+                    "description": "Directory of FastVEP supplementary annotation (SA) files.",
+                    "default": "s3://pacbio-datasets/resources/fastvep/SA_files/",
+                    "fa_icon": "fas fa-folder"
+                },
+                "fastvep_gff": {
+                    "type": "string",
+                    "format": "file-path",
+                    "description": "Gene annotation GFF3 for FastVEP.",
+                    "default": "s3://pacbio-datasets/resources/fastvep/GFFs/gencode.v50.annotation.gff3.gz",
+                    "fa_icon": "fas fa-file",
+                    "pattern": "^\\S+\\.gff3?(\\.gz)?$"
+                }
+            }
+        },
+        "per_tool_output_options": {
+            "title": "Per-tool output options",
+            "type": "object",
+            "fa_icon": "fas fa-folder-open",
+            "description": "Override output directories for individual tools. Each defaults to a subdirectory of `output_dir`.",
+            "properties": {
+                "aligned_output_dir": {
+                    "type": "string",
+                    "format": "directory-path",
+                    "description": "Output directory for aligned BAM results.",
+                    "default": "s3://embedbio-results/hifi-wgs-output/aligned-bams",
+                    "fa_icon": "fas fa-folder-open",
+                    "help_text": "Defaults to `<output_dir>/aligned-bams`."
+                },
+                "downsample_output_dir": {
+                    "type": "string",
+                    "format": "directory-path",
+                    "description": "Output directory for downsampled BAM results.",
+                    "default": "s3://embedbio-results/hifi-wgs-output/downsampled-bams",
+                    "fa_icon": "fas fa-folder-open",
+                    "help_text": "Defaults to `<output_dir>/downsampled-bams`."
+                },
+                "bam_stats_output_dir": {
+                    "type": "string",
+                    "format": "directory-path",
+                    "description": "Output directory for BAM statistics results.",
+                    "default": "s3://embedbio-results/hifi-wgs-output/bamstats",
+                    "fa_icon": "fas fa-folder-open",
+                    "help_text": "Defaults to `<output_dir>/bamstats`."
+                },
+                "deepvariant_output_dir": {
+                    "type": "string",
+                    "format": "directory-path",
+                    "description": "Output directory for DeepVariant results.",
+                    "default": "s3://embedbio-results/hifi-wgs-output/deepvariant",
+                    "fa_icon": "fas fa-folder-open",
+                    "help_text": "Defaults to `<output_dir>/deepvariant`."
+                },
+                "glnexus_output_dir": {
+                    "type": "string",
+                    "format": "directory-path",
+                    "description": "Output directory for GLnexus results.",
+                    "default": "s3://embedbio-results/hifi-wgs-output/glnexus",
+                    "fa_icon": "fas fa-folder-open",
+                    "help_text": "Defaults to `<output_dir>/glnexus`."
+                },
+                "whatshap_output_dir": {
+                    "type": "string",
+                    "format": "directory-path",
+                    "description": "Output directory for WhatsHap results.",
+                    "default": "s3://embedbio-results/hifi-wgs-output/whatshap",
+                    "fa_icon": "fas fa-folder-open",
+                    "help_text": "Defaults to `<output_dir>/whatshap`."
+                },
+                "hiphase_output_dir": {
+                    "type": "string",
+                    "format": "directory-path",
+                    "description": "Output directory for HiPhase results.",
+                    "default": "s3://embedbio-results/hifi-wgs-output/hiphase",
+                    "fa_icon": "fas fa-folder-open",
+                    "help_text": "Defaults to `<output_dir>/hiphase`."
+                },
+                "cpg_output_dir": {
+                    "type": "string",
+                    "format": "directory-path",
+                    "description": "Output directory for CpG methylation results.",
+                    "default": "s3://embedbio-results/hifi-wgs-output/cpg",
+                    "fa_icon": "fas fa-folder-open",
+                    "help_text": "Defaults to `<output_dir>/cpg`."
+                },
+                "mosdepth_output_dir": {
+                    "type": "string",
+                    "format": "directory-path",
+                    "description": "Output directory for mosdepth results.",
+                    "default": "s3://embedbio-results/hifi-wgs-output/mosdepth",
+                    "fa_icon": "fas fa-folder-open",
+                    "help_text": "Defaults to `<output_dir>/mosdepth`."
+                },
+                "sawfish_output_dir": {
+                    "type": "string",
+                    "format": "directory-path",
+                    "description": "Output directory for sawfish2 results.",
+                    "default": "s3://embedbio-results/hifi-wgs-output/sawfish2",
+                    "fa_icon": "fas fa-folder-open",
+                    "help_text": "Defaults to `<output_dir>/sawfish2`."
+                },
+                "fastvep_output_dir": {
+                    "type": "string",
+                    "format": "directory-path",
+                    "description": "Output directory for FastVEP results.",
+                    "default": "s3://embedbio-results/hifi-wgs-output/fastvep",
+                    "fa_icon": "fas fa-folder-open",
+                    "help_text": "Defaults to `<output_dir>/fastvep`."
+                },
+                "trgt_output_dir": {
+                    "type": "string",
+                    "format": "directory-path",
+                    "description": "Output directory for TRGT results.",
+                    "default": "s3://embedbio-results/hifi-wgs-output/trgt",
+                    "fa_icon": "fas fa-folder-open",
+                    "help_text": "Defaults to `<output_dir>/trgt`."
+                }
+            }
+        },
+        "max_job_request_options": {
+            "title": "Max job request options",
+            "type": "object",
+            "fa_icon": "fab fa-acquisitions-incorporated",
+            "description": "Local execution only (`-profile local`): limits on what any single task may request.",
+            "properties": {
+                "max_cpus": {
+                    "type": "integer",
+                    "description": "Maximum CPUs any single task may request.",
+                    "default": 32,
+                    "minimum": 1,
+                    "fa_icon": "fas fa-microchip",
+                    "hidden": true
+                },
+                "max_memory": {
+                    "type": "string",
+                    "description": "Maximum memory any single task may request.",
+                    "default": "128 GB",
+                    "pattern": "^\\d+(\\.\\d+)?\\s*(K|M|G|T)?B$",
+                    "fa_icon": "fas fa-memory",
+                    "hidden": true
+                }
+            }
+        },
+        "deprecated_options": {
+            "title": "Deprecated options",
+            "type": "object",
+            "fa_icon": "fas fa-eye-slash",
+            "description": "Parameters still set in nextflow.config but not used by the pipeline.",
+            "properties": {
+                "hiphase_samplesheet": {
+                    "type": "string",
+                    "format": "file-path",
+                    "description": "Not used by the pipeline.",
+                    "fa_icon": "fas fa-eye-slash",
+                    "hidden": true,
+                    "deprecated": true
+                },
+                "glnexus_bed": {
+                    "type": "string",
+                    "format": "file-path",
+                    "description": "Not used by the pipeline; use glnexus_region_bed.",
+                    "default": "s3://pacbio-datasets/resources/glnexus/all_contigs.bed",
+                    "fa_icon": "fas fa-eye-slash",
+                    "hidden": true,
+                    "deprecated": true
+                }
+            }
+        }
     },
-    "hiphase_samplesheet": {
-      "type": "string",
-      "hidden": true
-    },
-    "trio_samplesheet": {
-      "type": "string"
-    },
-    "trio_aligned_samplesheet": {
-      "type": "string"
-    },
-    "trio_gvcf_samplesheet": {
-      "type": "string"
-    },
-    "reference": {
-      "type": "string",
-      "default": "s3://pacbio-hifi-human-wgs-reference/dataset/hifi-wdl-resources-v2.0.0/GRCh38/human_GRCh38_no_alt_analysis_set.fasta"
-    },
-    "reference_index": {
-      "type": "string",
-      "default": "s3://pacbio-hifi-human-wgs-reference/dataset/hifi-wdl-resources-v2.0.0/GRCh38/human_GRCh38_no_alt_analysis_set.fasta.fai"
-    },
-    "output_dir": {
-      "type": "string",
-      "default": "s3://embedbio-results/hifi-wgs-output"
-    },
-    "aligned_output_dir": {
-      "type": "string",
-      "default": "s3://embedbio-results/hifi-wgs-output/aligned-bams"
-    },
-    "downsample_output_dir": {
-      "type": "string",
-      "default": "s3://embedbio-results/hifi-wgs-output/downsampled-bams"
-    },
-    "bam_stats_output_dir": {
-      "type": "string",
-      "default": "s3://embedbio-results/hifi-wgs-output/bamstats"
-    },
-    "deepvariant_output_dir": {
-      "type": "string",
-      "default": "s3://embedbio-results/hifi-wgs-output/deepvariant"
-    },
-    "intervals_dir": {
-      "type": "string",
-      "default": "s3://pacbio-datasets/resources/deepvariant-regions"
-    },
-    "hiphase_output_dir": {
-      "type": "string",
-      "default": "s3://embedbio-results/hifi-wgs-output/hiphase"
-    },
-    "cpg_output_dir": {
-      "type": "string",
-      "default": "s3://embedbio-results/hifi-wgs-output/cpg"
-    },
-    "whatshap_output_dir": {
-            "type": "string",
-            "default": "s3://embedbio-results/hifi-wgs-output/whatshap"
-    },
-    "glnexus_output_dir": {
-        "type": "string",
-        "default": "s3://embedbio-results/hifi-wgs-output/glnexus"
-    },
-    "fastvep_output_dir": {
-      "type": "string",
-      "default": "s3://embedbio-results/hifi-wgs-output/fastvep"
-    },
-    "mosdepth_output_dir": {
-      "type": "string",
-      "default": "s3://embedbio-results/hifi-wgs-output/mosdepth"
-    },
-    "expected_XX_bed": {
-      "type": "string",
-      "default": "s3://pacbio-datasets/resources/expected_cn/expected_cn.hg38.XX.bed"
-    },
-    "expected_XY_bed": {
-      "type": "string",
-      "default": "s3://pacbio-datasets/resources/expected_cn/expected_cn.hg38.XY.bed"
-    },
-    "trgt_repeats_bed": {
-      "type": "string",
-      "default": "s3://pacbio-datasets/resources/adotto_strchive_20250827.hg38.bed.gz"
-    },
-    "trgt_max_depth": {
-      "type": "integer",
-      "default": 50
-    },
-    "trgt_min_mapq": {
-      "type": "number",
-      "default": 0.98
-    },
-    "excluded_bed": {
-      "type": "string",
-      "default": "s3://pacbio-datasets/resources/cnv_excluded_regions/annotation_and_common_cnv.hg38.bed.gz"
-    },
-    "sawfish_output_dir": {
-      "type": "string",
-      "default": "s3://embedbio-results/hifi-wgs-output/sawfish2"
-    },
-    "glnexus_bed": {
-      "type": "string",
-      "default": "s3://pacbio-datasets/resources/glnexus/all_contigs.bed"
-    },
-    "fastvep_sa_dir": {
-      "type": "string",
-      "default": "s3://pacbio-datasets/resources/fastvep/SA_files/"
-    },
-    "mmi": {
-      "type": "string",
-      "default": "s3://aindap-pb-resources/human_GRCh38_no_alt_analysis_set.mmi"
-    },
-    "fastvep_gff": {
-      "type": "string",
-      "default": "s3://pacbio-datasets/resources/fastvep/GFFs/gencode.v50.annotation.gff3.gz"
-    },
-    "glnexus_region_bed": {
-      "type": "string",
-      "default": "s3://pacbio-datasets/resources/glnexus/all_contigs.bed"
-    }
-  },
-  "required": ["reference"]
+    "allOf": [
+        {
+            "$ref": "#/$defs/workflow_options"
+        },
+        {
+            "$ref": "#/$defs/input_output_options"
+        },
+        {
+            "$ref": "#/$defs/reference_genome_options"
+        },
+        {
+            "$ref": "#/$defs/variant_calling_options"
+        },
+        {
+            "$ref": "#/$defs/structural_variant_options"
+        },
+        {
+            "$ref": "#/$defs/annotation_options"
+        },
+        {
+            "$ref": "#/$defs/per_tool_output_options"
+        },
+        {
+            "$ref": "#/$defs/max_job_request_options"
+        },
+        {
+            "$ref": "#/$defs/deprecated_options"
+        }
+    ]
 }
